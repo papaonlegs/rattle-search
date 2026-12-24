@@ -408,10 +408,16 @@ impl Index {
     /// `remove` does this by itself when a quarter of the slots are dead.
     pub fn sweep(&mut self) {
         let docs = &self.docs;
-        self.terms.retain(|_text, list| {
+        let mut empty: Vec<String> = Vec::new();
+        for (text, list) in self.terms.iter_mut() {
             list.retain(|posting| is_live(docs, *posting));
-            !list.is_empty()
-        });
+            if list.is_empty() {
+                empty.push(text.clone());
+            }
+        }
+        for text in empty {
+            self.terms.remove(text.as_str());
+        }
         let dead = core::mem::replace(&mut self.dead, Vec::new());
         for slot in dead {
             self.free.push(slot);

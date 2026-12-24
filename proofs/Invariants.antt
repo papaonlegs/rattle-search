@@ -8,5 +8,5 @@ from Rattle.rattle_search.crate.given {𝓁} use
 abbrev pub keep : keep-given
 keep = record {
   loop-at = λ now. now.at ≤ length now.best.old;
-  loop-at-measure = λ now. length now.best.old - now.at;
+  loop-at-measure = λ now. length now.best - now.at;
 }
