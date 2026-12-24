@@ -1,0 +1,381 @@
+-- That nothing is missed: a slot that a term of the query names is found, an entry whose slot is
+-- found gives a hit, and a hit has its due among the best k.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rattle_search.crate.proofs.Found use found-after, found-yes
+from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies, each-reverse
+from Rattle.rattle_search.crate.proofs.Order use
+    better-asym, better-pass, each-put, length-placed, placed-put
+from Rattle.rattle_search.crate.proofs.Top use rising-kept, short-kept
+from Rattle.rattle_search.specs use
+    Among, At, Complete, Each, Holds, In, Names, Rising, better, blanks, found, gathered, hits, kept,
+    kept_all, last_k, marked, marked_all, postings, put, slot_of, top
+from Rattle.rattle_search.types use Cell, Hit, Want
+from native.Bool use
+    eqb-eq-false_iff, eqb-eq-true_iff, leb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use drop, get_elem?, length, length-reverse, length-set, set
+from native.Numerals use add-one
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], reverse, reverse_aux, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Slots
+
+set-same : (seen : List Bool) (slot : ℕ)
+    → slot < length seen
+    → get_elem? (set seen slot true) slot ≡ some true
+set-same [] slot inside = absurd omega
+set-same (first ∷ rest) zero _ = refl
+set-same (first ∷ rest) (suc slot) inside = set-same rest slot omega
+
+set-keeps : (seen : List Bool) (at slot : ℕ)
+    → get_elem? seen slot ≡ some true
+    → get_elem? (set seen at true) slot ≡ some true
+set-keeps [] at slot is = is
+set-keeps (first ∷ rest) zero zero _ = refl
+set-keeps (first ∷ rest) zero (suc slot) is = is
+set-keeps (first ∷ rest) (suc at) zero is = is
+set-keeps (first ∷ rest) (suc at) (suc slot) is = set-keeps rest at slot is
+
+marked-keeps : (seen : List Bool) (list : List ℕ) (slot : ℕ)
+    → get_elem? seen slot ≡ some true
+    → get_elem? (marked seen list) slot ≡ some true
+marked-keeps seen [] slot is = is
+marked-keeps seen (posting ∷ rest) slot is =
+    marked-keeps (set seen (slot_of posting) true) rest slot (set-keeps seen (slot_of posting) slot is)
+
+marked-named : (seen : List Bool) (list : List ℕ) (slot : ℕ)
+    → Names list slot
+    → slot < length seen
+    → get_elem? (marked seen list) slot ≡ some true
+marked-named seen [] slot never _ = absurd never
+marked-named seen (posting ∷ rest) slot named inside =
+    elim named [
+      | inl same ↦
+          marked-keeps (set seen (slot_of posting) true) rest slot
+            (subst (λ at. get_elem? (set seen at true) slot ≡ some true) (sym same)
+              (set-same seen slot inside))
+      | inr later ↦
+          marked-named (set seen (slot_of posting) true) rest slot later
+            (omega only (inside, length-set seen (slot_of posting) true))
+    ]
+
+length-marked : (seen : List Bool) (list : List ℕ) → length (marked seen list) ≡ length seen
+length-marked seen [] = refl
+length-marked seen (posting ∷ rest) =
+    length-marked (set seen (slot_of posting) true) rest ∙ length-set seen (slot_of posting) true
+
+marked_all-keeps : (terms : List (List ℕ × List ℕ)) (seen : List Bool) (query : List Want) (slot : ℕ)
+    → get_elem? seen slot ≡ some true
+    → get_elem? (marked_all terms seen query) slot ≡ some true
+marked_all-keeps terms seen [] slot is = is
+marked_all-keeps terms seen (want ∷ rest) slot is =
+    marked_all-keeps terms (marked seen (postings terms want.text)) rest slot
+      (marked-keeps seen (postings terms want.text) slot is)
+
+marked_all-held : (terms : List (List ℕ × List ℕ)) (seen : List Bool) (query : List Want) (slot : ℕ)
+    → Holds terms query slot
+    → slot < length seen
+    → get_elem? (marked_all terms seen query) slot ≡ some true
+marked_all-held terms seen [] slot never _ = absurd never
+marked_all-held terms seen (want ∷ rest) slot held inside =
+    elim held [
+      | inl named ↦
+          marked_all-keeps terms (marked seen (postings terms want.text)) rest slot
+            (marked-named seen (postings terms want.text) slot named inside)
+      | inr later ↦
+          marked_all-held terms (marked seen (postings terms want.text)) rest slot later
+            (omega only (inside, length-marked seen (postings terms want.text)))
+    ]
+
+length-blanks : (n : ℕ) → length (blanks n) ≡ n
+length-blanks zero = refl
+length-blanks (suc n) = ap suc (length-blanks n)
+
+-- A slot that a term of the query names is found.
+pub held-found : (terms : List (List ℕ × List ℕ)) (n : ℕ) (query : List Want) (slot : ℕ)
+    → Holds terms query slot
+    → slot < n
+    → get_elem? (marked_all terms (blanks n) query) slot ≡ some true
+held-found terms n query slot held inside =
+    marked_all-held terms (blanks n) query slot held (omega only (inside, length-blanks n))
+
+-- ---- Hits
+
+hits-cell : (cells : List Cell) (slot : ℕ)
+    → get_elem? (hits cells) slot ≡ some true
+    → (cell : Cell) × (get_elem? cells slot ≡ some cell) × (cell.hit ≡ true)
+hits-cell [] slot is = absurd (cc only is)
+hits-cell (first ∷ rest) zero is = (first, refl, cc only is)
+hits-cell (first ∷ rest) (suc slot) is = hits-cell rest slot is
+
+in-found : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (rest : List Hit) (hit : Hit)
+    → In hit rest
+    → In hit (found keeps needed id cell rest)
+in-found keeps needed id none rest hit is = is
+in-found keeps needed id (some it) rest hit is =
+    cond-cases (λ list. In hit list) (it.hit && keeps id)
+      (record { id = id; score = it.score; all = leb needed it.found } ∷ rest) rest
+      (λ _. inr is)
+      (λ _. is)
+
+found-first : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (it : Cell) (rest : List Hit)
+    → cell ≡ some it
+    → it.hit ≡ true
+    → keeps id ≡ true
+    → In (record { id = id; score = it.score; all = leb needed it.found }) (found keeps needed id cell rest)
+found-first keeps needed id cell it rest is hit kept =
+    subst (λ list. In (record { id = id; score = it.score; all = leb needed it.found }) list)
+      (sym (found-after keeps needed id cell rest
+        ∙ ap (λ list. list ++ rest) (found-yes keeps needed id cell it is hit kept)))
+      (inl refl)
+
+-- An entry whose slot is found, and whose id the filter keeps, gives a hit.
+pub gathered-has : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) (slots : List (ℕ × ℕ)) (id slot : ℕ)
+    → At slots id slot
+    → get_elem? (hits cells) slot ≡ some true
+    → keeps id ≡ true
+    → (hit : Hit) × (hit.id ≡ id) × In hit (gathered keeps needed cells slots)
+gathered-has keeps needed cells [] id slot never _ _ = absurd never
+gathered-has keeps needed cells (entry ∷ rest) id slot at flag kept =
+    elim at [
+      | inl here ↦
+          let cell =
+            hits-cell cells entry.1
+              (subst (λ other. get_elem? (hits cells) other ≡ some true) (sym here.1) flag) in
+          (record { id = entry.0; score = cell.0.score; all = leb needed cell.0.found }, here.0,
+           found-first keeps needed entry.0 (get_elem? cells entry.1) cell.0
+             (gathered keeps needed cells rest) cell.1 cell.2
+             (subst (λ other. keeps other ≡ true) (sym here.0) kept))
+      | inr later ↦
+          let before = gathered-has keeps needed cells rest id slot later flag kept in
+          (before.0, before.1,
+           in-found keeps needed entry.0 (get_elem? cells entry.1) (gathered keeps needed cells rest)
+             before.0 before.2)
+    ]
+
+-- ---- The best k
+
+-- What is not better than a hit is not better than one that the hit is not better than.
+better-neg : (all_first : Bool) (one two three : Hit)
+    → better all_first one two ≡ false
+    → better all_first two three ≡ false
+    → better all_first one three ≡ false
+better-neg all_first one two three =
+    grind (ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff)
+
+in-put-self : (all_first : Bool) (hit : Hit) (hits : List Hit) → In hit (put all_first hit hits)
+in-put-self all_first hit [] = inl refl
+in-put-self all_first hit (first ∷ rest) =
+    cond-cases (λ list. In hit list) (better all_first first hit) (hit ∷ first ∷ rest)
+      (first ∷ put all_first hit rest)
+      (λ _. inl refl)
+      (λ _. inr (in-put-self all_first hit rest))
+
+in-put-old : (all_first : Bool) (hit other : Hit) (hits : List Hit)
+    → In other hits
+    → In other (put all_first hit hits)
+in-put-old all_first hit other [] never = absurd never
+in-put-old all_first hit other (first ∷ rest) is =
+    cond-cases (λ list. In other list) (better all_first first hit) (hit ∷ first ∷ rest)
+      (first ∷ put all_first hit rest)
+      (λ _. inr is)
+      (λ _.
+        elim is [
+          | inl same ↦ inl same
+          | inr later ↦ inr (in-put-old all_first hit other rest later)
+        ])
+
+length-put : (all_first : Bool) (hit : Hit) (hits : List Hit)
+    → length (put all_first hit hits) ≡ suc (length hits)
+length-put all_first hit hits =
+    sym (ap length (placed-put all_first hit hits))
+    ∙ length-placed all_first hit hits
+    ∙ add-one (length hits)
+
+kept-room : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → length best < k
+    → kept all_first k best hit ≡ put all_first hit best
+kept-room all_first k best hit room =
+    let none : length (put all_first hit best) - k ≡ 0 =
+      omega only (length-put all_first hit best, room) in
+    ap (λ list. last_k k list) (placed-put all_first hit best)
+    ∙ ap (λ n. drop n (put all_first hit best)) none
+
+kept-full : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → length best ≡ k
+    → kept all_first k best hit ≡ drop 1 (put all_first hit best)
+kept-full all_first k best hit full =
+    let one : length (put all_first hit best) - k ≡ 1 =
+      omega only (length-put all_first hit best, full) in
+    ap (λ list. last_k k list) (placed-put all_first hit best)
+    ∙ ap (λ n. drop n (put all_first hit best)) one
+
+-- The new hit, where the best were k already: it is kept, or it is better than none of them.
+among-new-full : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → Rising all_first best
+    → length best ≡ k
+    → Among all_first k hit (drop 1 (put all_first hit best))
+among-new-full all_first k [] hit _ full = inr (full, tt)
+among-new-full all_first k (first ∷ rest) hit (head, others) full =
+    cond-cases (λ list. Among all_first k hit (drop 1 list)) (better all_first first hit)
+      (hit ∷ first ∷ rest) (first ∷ put all_first hit rest)
+      (λ beats.
+        inr
+          (full,
+           (better-asym all_first first hit beats,
+            each-implies (λ other. better all_first first other ≡ false)
+              (λ other. better all_first hit other ≡ false)
+              (λ other worse. better-pass all_first first hit other beats worse) rest head)))
+      (λ _. inl (in-put-self all_first hit rest))
+
+-- A hit that had its due keeps it: if it is the one that goes, the rest are k and none is worse.
+among-old-full : (all_first : Bool) (k : ℕ) (best : List Hit) (hit other : Hit)
+    → Rising all_first best
+    → length best ≡ k
+    → Among all_first k other best
+    → Among all_first k other (drop 1 (put all_first hit best))
+among-old-full all_first k [] hit other _ full among =
+    elim among [
+      | inl never ↦ absurd never
+      | inr _ ↦ inr (full, tt)
+    ]
+among-old-full all_first k (first ∷ rest) hit other (head, others) full among =
+    cond-cases (λ list. Among all_first k other (drop 1 list)) (better all_first first hit)
+      (hit ∷ first ∷ rest) (first ∷ put all_first hit rest)
+      (λ _. among)
+      (λ worse.
+        let size : length (put all_first hit rest) ≡ k = length-put all_first hit rest ∙ full in
+        elim among [
+          | inl is ↦
+              elim is [
+                | inl same ↦
+                    inr
+                      (size,
+                       subst
+                         (λ (it : Hit).
+                           Each (λ (later : Hit). better all_first it later ≡ false)
+                             (put all_first hit rest))
+                         same
+                         (each-put (λ later. better all_first first later ≡ false) all_first hit rest
+                           worse head))
+                | inr later ↦ inl (in-put-old all_first hit other rest later)
+              ]
+          | inr full_up ↦
+              inr
+                (size,
+                 each-put (λ later. better all_first other later ≡ false) all_first hit rest
+                   (better-neg all_first other first hit full_up.1.0 worse) full_up.1.1)
+        ])
+
+among-kept-new : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → Rising all_first best
+    → length best ≤ k
+    → Among all_first k hit (kept all_first k best hit)
+among-kept-new all_first k best hit rising short =
+    let which : (length best < k) ⊎ (length best ≡ k) = omega in
+    elim which [
+      | inl room ↦
+          subst (λ list. Among all_first k hit list) (sym (kept-room all_first k best hit room))
+            (inl (in-put-self all_first hit best))
+      | inr full ↦
+          subst (λ list. Among all_first k hit list) (sym (kept-full all_first k best hit full))
+            (among-new-full all_first k best hit rising full)
+    ]
+
+among-kept-old : (all_first : Bool) (k : ℕ) (best : List Hit) (hit other : Hit)
+    → Rising all_first best
+    → length best ≤ k
+    → Among all_first k other best
+    → Among all_first k other (kept all_first k best hit)
+among-kept-old all_first k best hit other rising short among =
+    let which : (length best < k) ⊎ (length best ≡ k) = omega in
+    elim which [
+      | inl room ↦
+          subst (λ list. Among all_first k other list) (sym (kept-room all_first k best hit room))
+            (elim among [
+              | inl is ↦ inl (in-put-old all_first hit other best is)
+              | inr full_up ↦ absurd (omega only (full_up.0, room))
+            ])
+      | inr full ↦
+          subst (λ list. Among all_first k other list) (sym (kept-full all_first k best hit full))
+            (among-old-full all_first k best hit other rising full among)
+    ]
+
+among-kept_all-old : (all_first : Bool) (k : ℕ) (best hits : List Hit) (other : Hit)
+    → Rising all_first best
+    → length best ≤ k
+    → Among all_first k other best
+    → Among all_first k other (kept_all all_first k best hits)
+among-kept_all-old all_first k best [] other _ _ among = among
+among-kept_all-old all_first k best (hit ∷ rest) other rising short among =
+    among-kept_all-old all_first k (kept all_first k best hit) rest other
+      (rising-kept all_first k best hit rising) (short-kept all_first k best hit)
+      (among-kept-old all_first k best hit other rising short among)
+
+among-kept_all : (all_first : Bool) (k : ℕ) (best hits : List Hit) (other : Hit)
+    → Rising all_first best
+    → length best ≤ k
+    → In other hits
+    → Among all_first k other (kept_all all_first k best hits)
+among-kept_all all_first k best [] other _ _ never = absurd never
+among-kept_all all_first k best (hit ∷ rest) other rising short is =
+    elim is [
+      | inl same ↦
+          among-kept_all-old all_first k (kept all_first k best hit) rest other
+            (rising-kept all_first k best hit rising) (short-kept all_first k best hit)
+            (subst (λ (it : Hit). Among all_first k it (kept all_first k best hit)) same
+              (among-kept-new all_first k best hit rising short))
+      | inr later ↦
+          among-kept_all all_first k (kept all_first k best hit) rest other
+            (rising-kept all_first k best hit rising) (short-kept all_first k best hit) later
+    ]
+
+in-reverse_aux-done : (hit : Hit) (list done : List Hit)
+    → In hit done
+    → In hit (reverse_aux list done)
+in-reverse_aux-done hit [] done is = is
+in-reverse_aux-done hit (first ∷ rest) done is = in-reverse_aux-done hit rest (first ∷ done) (inr is)
+
+in-reverse_aux : (hit : Hit) (list done : List Hit) → In hit list → In hit (reverse_aux list done)
+in-reverse_aux hit [] done never = absurd never
+in-reverse_aux hit (first ∷ rest) done is =
+    elim is [
+      | inl same ↦ in-reverse_aux-done hit rest (first ∷ done) (inl same)
+      | inr later ↦ in-reverse_aux hit rest (first ∷ done) later
+    ]
+
+-- A hit of those that were gathered has its due in the result.
+pub among-top : (all_first : Bool) (k : ℕ) (hits : List Hit) (hit : Hit)
+    → In hit hits
+    → Among all_first k hit (top all_first k hits)
+among-top all_first k hits hit is =
+    elim (among-kept_all all_first k [] hits hit tt omega is) [
+      | inl kept ↦ inl (in-reverse_aux hit (kept_all all_first k [] hits) [] kept)
+      | inr full_up ↦
+          inr
+            (length-reverse (kept_all all_first k [] hits) ∙ full_up.0,
+             each-reverse (λ other. better all_first hit other ≡ false) (kept_all all_first k [] hits)
+               full_up.1)
+    ]
+
+-- ---- A search
+
+pub search-complete :
+    (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ))
+    (query : List Want) (needed n : ℕ) (cells : List Cell) (candidates result : List Hit)
+    → hits cells ≡ marked_all terms (blanks n) query
+    → candidates ≡ gathered keeps needed cells slots
+    → result ≡ top all_first k candidates
+    → Complete all_first k keeps slots terms n query result
+search-complete all_first k keeps slots terms query needed n cells candidates result tallied are is =
+    λ id slot at kept held inside.
+      let flag : get_elem? (hits cells) slot ≡ some true =
+        subst (λ flags. get_elem? flags slot ≡ some true) (sym tallied)
+          (held-found terms n query slot held inside) in
+      let has = gathered-has keeps needed cells slots id slot at flag kept in
+      (has.0, has.1,
+       subst (λ list. Among all_first k has.0 list) (sym is)
+         (among-top all_first k candidates has.0 (subst (λ list. In has.0 list) (sym are) has.2)))

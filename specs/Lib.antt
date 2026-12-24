@@ -24,6 +24,11 @@ abbrev pub Pairs : {A : Type 0} → (A → A → Type 0) → List A → Type 0
 Pairs _ [] = Unit {0}
 Pairs R (x ∷ rest) = Each (R x) rest × Pairs R rest
 
+-- The list has this element.
+abbrev pub In : {A : Type 0} → A → List A → Type 0
+In _ [] = ⊥
+In x (first ∷ rest) = (first ≡ x) ⊎ In x rest
+
 -- ---- The order of results
 
 -- `one` comes before `other`. With `all_first`, a hit with every required term comes before one
@@ -159,3 +164,27 @@ abbrev pub Found :
     → Type 0
 Found keeps slots terms query hit =
     (slot : ℕ) × At slots hit.id slot × Holds terms query slot × (keeps hit.id ≡ true)
+
+-- ---- That nothing is missed
+
+-- A hit has its due among the best `k`: it is one of them, or they are `k` and it is better than
+-- none of them.
+abbrev pub Among : (all_first : Bool) (k : ℕ) (hit : Hit) (best : List Hit) → Type 0
+Among all_first k hit best =
+    In hit best
+    ⊎ ((length best ≡ k) × Each (λ (other : Hit). better all_first hit other ≡ false) best)
+
+-- Every id that is indexed, that the filter keeps, and for whose document a term of the query has
+-- a posting, has a hit with its due in the result. `documents` is the number of slots: a slot is
+-- below it.
+abbrev pub Complete :
+    (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ))
+    (terms : List (List ℕ × List ℕ)) (documents : ℕ) (query : List Want) (result : List Hit)
+    → Type 0
+Complete all_first k keeps slots terms documents query result =
+    (id slot : ℕ)
+    → At slots id slot
+    → keeps id ≡ true
+    → Holds terms query slot
+    → slot < documents
+    → (hit : Hit) × (hit.id ≡ id) × Among all_first k hit result
