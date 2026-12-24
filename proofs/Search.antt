@@ -1,11 +1,11 @@
 -- A search, from what its three steps give.
 
 from Prim.Native.Nat use ℕ, ◌≤◌
-from Rattle.rattle_search.crate.proofs.Found use Seen, at-lookup, found-holds, gathered-seen
+from Rattle.rattle_search.crate.proofs.Found use Seen, Told, at-lookup, found-holds, gathered-seen, gathered-told
 from Rattle.rattle_search.crate.proofs.Lists use each-implies
 from Rattle.rattle_search.crate.proofs.Top use top-distinct, top-each, top-short, top-sorted
 from Rattle.rattle_search.specs use
-    Ascending, Climbing, Distinct, Each, Found, Sorted, blanks, gathered, hits, marked_all, top
+    Ascending, Climbing, Distinct, Each, Found, Scored, Sorted, blanks, gathered, hits, marked_all, top
 from Rattle.rattle_search.types use Cell, Hit, Want
 from native.List use get_elem?, length
 from std.Bool use Bool, true
@@ -28,6 +28,17 @@ gathered-found keeps slots terms query needed n cells tallied ascends =
            (subst (λ flags. get_elem? flags seen.0 ≡ some true) tallied seen.2),
          seen.3))
       (gathered keeps needed cells slots) (gathered-seen keeps needed cells slots)
+
+-- Every hit that is gathered has the score and the `all` of its document's cell.
+pub gathered-scored :
+    (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (needed : ℕ) (cells : List Cell)
+    → Ascending slots
+    → Each (Scored cells needed slots) (gathered keeps needed cells slots)
+gathered-scored keeps slots needed cells ascends =
+    each-implies (Told cells needed slots) (Scored cells needed slots)
+      (λ hit told.
+        (told.0, told.1, at-lookup slots ascends hit.id told.0 told.2, told.3, told.4, told.5))
+      (gathered keeps needed cells slots) (gathered-told keeps needed cells slots)
 
 pub search-facts :
     (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ))

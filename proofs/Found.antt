@@ -164,6 +164,26 @@ gathered-seen keeps needed cells (entry ∷ rest) =
         (λ hit seen. (seen.0, inr seen.1, seen.2, seen.3)) (gathered keeps needed cells rest)
         (gathered-seen keeps needed cells rest))
 
+-- What a hit of the gathered ones has of its cell.
+abbrev pub Told : (cells : List Cell) (needed : ℕ) (slots : List (ℕ × ℕ)) → Hit → Type 0
+Told cells needed slots hit =
+    (slot : ℕ) × (cell : Cell)
+    × At slots hit.id slot
+    × (get_elem? cells slot ≡ some cell)
+    × (hit.score ≡ cell.score)
+    × (hit.all ≡ leb needed cell.found)
+
+pub gathered-told : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) (slots : List (ℕ × ℕ))
+    → Each (Told cells needed slots) (gathered keeps needed cells slots)
+gathered-told keeps needed cells [] = tt
+gathered-told keeps needed cells (entry ∷ rest) =
+    found-each (Told cells needed (entry ∷ rest)) keeps needed entry.0 (get_elem? cells entry.1)
+      (gathered keeps needed cells rest)
+      (λ it is hit kept. (entry.1, it, inl (refl, refl), is, refl, refl))
+      (each-implies (Told cells needed rest) (Told cells needed (entry ∷ rest))
+        (λ hit told. (told.0, told.1, inr told.2, told.3, told.4, told.5)) (gathered keeps needed cells rest)
+        (gathered-told keeps needed cells rest))
+
 -- Ids above a bound give hits with ids above it.
 gathered-above : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) (bound : ℕ) (slots : List (ℕ × ℕ))
     → Each (λ (entry : ℕ × ℕ). bound < entry.0) slots

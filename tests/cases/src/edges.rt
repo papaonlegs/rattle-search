@@ -71,12 +71,12 @@ fn log_is_near(n: u64) -> bool {
 fn numbers(t: &mut Tally) {
     println!("\nlogarithms and rarity");
     let mut right = true;
-    for shift in 0..32 {
+    for shift in 0u64..32 {
         let mut n: u64 = 1;
         for _ in 0..shift {
             n = n.saturating_mul(2);
         }
-        right = right && log2(n) == (shift as u64).saturating_mul(65536);
+        right = right && log2(n) == shift.saturating_mul(65536);
     }
     t.check(right, "log2 of a power of two is exact");
     t.check(log2(0) == 0 && log2(1) == 0, "log2 of 0 and of 1 is 0");

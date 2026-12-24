@@ -465,8 +465,14 @@ impl-Index-search-returns-clause-best g known =
     search-chosen known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
       known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
       (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
-      known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
-      known.candidates-candidates.ensures.value.1 known.candidates-candidates.ensures.value.2
+      known.best_of.result
+      (tallied known.args.self.now.k1 known.args.self.now.b known.args.self.now.total
+        (length known.args.self.now.slots) known.args.self.now.docs known.args.self.now.terms
+        known.args.query.now)
+      (needed known.args.query.now)
+      known.tally-cells.ensures.value known.tally-cells.ensures.cells known.tally-cells.ensures.needed
+      known.candidates-candidates.ensures.value.0 known.candidates-candidates.ensures.value.1
+      known.candidates-candidates.ensures.value.2
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)
       known.ranges.self-invariant.inside

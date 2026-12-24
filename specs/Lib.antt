@@ -189,16 +189,28 @@ Among all_first k hit best =
     In hit best
     ⊎ ((length best ≡ k) × Each (λ (other : Hit). better all_first hit other ≡ false) best)
 
+-- A hit's score and `all` are its document's in some cells: those of the tally, in a search.
+abbrev pub Scored : (cells : List Cell) (needed : ℕ) (slots : List (ℕ × ℕ)) → Hit → Type 0
+Scored cells needed slots hit =
+    (slot : ℕ) × (cell : Cell)
+    × (slot_for hit.id slots ≡ some slot)
+    × (get_elem? cells slot ≡ some cell)
+    × (hit.score ≡ cell.score)
+    × (hit.all ≡ leb needed cell.found)
+
 -- The hits of a query before the best are chosen: one for every id that is indexed, that the
 -- filter keeps and for whose document a term of the query has a posting, and none other. Their ids
--- rise, so no id has two.
+-- rise, so no id has two. Each has the score that the cells give its document, and `all` if they
+-- found `needed` required terms there.
 abbrev pub Candidates :
     (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ)) (query : List Want)
+    (cells : List Cell) (needed : ℕ)
     → List Hit
     → Type 0
-Candidates keeps slots terms query hits =
+Candidates keeps slots terms query cells needed hits =
     Climbing hits
     × Each (Found keeps slots terms query) hits
+    × Each (Scored cells needed slots) hits
     × ((id slot : ℕ)
       → slot_for id slots ≡ some slot
       → keeps id ≡ true
@@ -211,14 +223,16 @@ abbrev pub Best : (all_first : Bool) (k : ℕ) (hits result : List Hit) → Type
 Best all_first k hits result =
     Each (λ (hit : Hit). In hit hits) result × Each (λ (hit : Hit). Among all_first k hit result) hits
 
--- A search's result is the best `k` of the query's candidates.
+-- A search's result is the best `k` of the query's candidates. `cells` and `needed` are the tally
+-- of the query, which the last part of this file defines.
 abbrev pub Chosen :
     (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ))
-    (terms : List (List ℕ × List ℕ)) (query : List Want) (result : List Hit)
+    (terms : List (List ℕ × List ℕ)) (query : List Want) (cells : List Cell) (needed : ℕ)
+    (result : List Hit)
     → Type 0
-Chosen all_first k keeps slots terms query result =
+Chosen all_first k keeps slots terms query cells needed result =
     (candidates : List Hit)
-    × Candidates keeps slots terms query candidates
+    × Candidates keeps slots terms query cells needed candidates
     × Best all_first k candidates result
 
 -- ---- What a score is
