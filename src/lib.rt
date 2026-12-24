@@ -174,32 +174,42 @@ fn slot_of(posting: u32) -> usize
     (posting >> 8) as usize
 }
 
-fn count_of(posting: u32) -> u32 {
+fn count_of(posting: u32) -> u32
+    ensures { result ≡ specs.count_of posting }
+{
     posting & 0xff
 }
 
-fn is_live(docs: &Vec<Doc>, posting: u32) -> bool {
+fn is_live(docs: &Vec<Doc>, posting: u32) -> bool
+    ensures { result ≡ specs.live_at docs.now posting }
+{
     match docs.get(slot_of(posting)) {
         Some(doc) => doc.live,
         None => false,
     }
 }
 
-/// No earlier term of the query has the same text.
-fn is_first(query: &[Want], at: usize) -> bool {
-    let Some(want) = query.get(at) else {
-        return false;
-    };
-    for other in query.iter().take(at) {
-        if other.text.as_str() == want.text.as_str() {
+/// One of the first `upto` terms of the query has this text.
+fn is_named(query: &[Want], text: &str, upto: usize) -> bool
+    ensures { result ≡ specs.named text.now upto query.now }
+{
+    let mut left = upto;
+    for want in query.iter() {
+        if left == 0 {
             return false;
         }
+        if want.text.as_str() == text {
+            return true;
+        }
+        left -= 1;
     }
-    true
+    false
 }
 
 /// Some term of the query with this text is required.
-fn is_required(query: &[Want], text: &str) -> bool {
+fn is_required(query: &[Want], text: &str) -> bool
+    ensures { result ≡ specs.required text.now query.now }
+{
     for want in query.iter() {
         if want.required && want.text.as_str() == text {
             return true;
@@ -461,7 +471,9 @@ impl Index {
     }
 
     /// How many documents in the index have a posting in this list.
-    fn having(&self, list: &[u32]) -> u64 {
+    fn having(&self, list: &[u32]) -> u64
+        ensures { result ≡ specs.having self.now.docs 0 list.now }
+    {
         let mut count: u64 = 0;
         for posting in list.iter() {
             if is_live(&self.docs, *posting) {
@@ -477,7 +489,12 @@ impl Index {
     /// With thousandths for `k1` and `b`, and `mean = total / documents`, that is
     /// `weight * count * (k1 + 1000) * 1000 * total` over
     /// `count * 10^6 * total + k1 * ((1000 - b) * total + b * len * documents)`.
-    fn share(&self, weight: u64, count: u32, len: u32) -> u64 {
+    fn share(&self, weight: u64, count: u32, len: u32) -> u64
+        ensures {
+            result
+            ≡ specs.share self.now.k1 self.now.b self.now.total (length self.now.slots) weight count len
+        }
+    {
         let total: u128 = if self.total == 0 { 1 } else { self.total as u128 };
         let documents = self.slots.len() as u128;
         let k1 = self.k1 as u128;
@@ -504,6 +521,12 @@ impl Index {
     /// Adds one term's postings to what the search has found.
     fn mark(&self, cells: &mut Vec<Cell>, list: &[u32], weight: u64, required: bool)
         ensures { specs.hits cells.new ≡ specs.marked (specs.hits cells.old) list.now }
+        ensures cells {
+            cells.new
+            ≡ specs.marked_cells
+                (specs.share self.now.k1 self.now.b self.now.total (length self.now.slots) weight)
+                self.now.docs required cells.old list.now
+        }
     {
         for posting in list {
             let slot = slot_of(*posting);
@@ -529,6 +552,12 @@ impl Index {
             specs.hits result.0
             ≡ specs.marked_all self.now.terms (specs.blanks (length self.now.docs)) query.now
         }
+        ensures cells {
+            result.0
+            ≡ specs.tallied self.now.k1 self.now.b self.now.total (length self.now.slots) self.now.docs
+                self.now.terms query.now
+        }
+        ensures needed { result.1 ≡ specs.needed query.now }
     {
         let slots = self.docs.len();
         let mut cells: Vec<Cell> = Vec::with_capacity(slots);
@@ -538,7 +567,7 @@ impl Index {
         let mut needed: u32 = 0;
         let mut at: usize = 0;
         for want in query {
-            let first = is_first(query, at);
+            let first = !is_named(query, want.text.as_str(), at);
             let required = first && is_required(query, want.text.as_str());
             if required {
                 needed = needed.saturating_add(1);
@@ -619,7 +648,7 @@ impl Index {
         let mut score: u64 = 0;
         let mut all = true;
         for (at, want) in query.iter().enumerate() {
-            if is_first(query, at) {
+            if !is_named(query, want.text.as_str(), at) {
                 let required = is_required(query, want.text.as_str());
                 let mut part = Part { text: want.text.clone(), required, count: 0, having: 0, rarity: 0, score: 0 };
                 match self.terms.get(want.text.as_str()) {
@@ -658,7 +687,9 @@ impl Index {
 /// `log2(1 + (documents - having + 0.5) / (having + 0.5))`, in 65536ths.
 ///
 /// It is public for the tests. A later version may round it differently.
-pub fn rarity(documents: u64, having: u64) -> u64 {
+pub fn rarity(documents: u64, having: u64) -> u64
+    ensures { result ≡ specs.rarity documents having }
+{
     let above = documents.saturating_mul(2).saturating_add(2);
     let below = having.saturating_mul(2).saturating_add(1);
     log2(above).saturating_sub(log2(below))

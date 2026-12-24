@@ -1,8 +1,8 @@
 -- What the contracts of rattle_search speak of. Read this file to know what they promise.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.core.specs.Traits.Cmp use nat_cmp, text_cmp
-from Rattle.rattle_search.types use Cell, Hit, Want
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Traits.Cmp use nat_cmp, text_cmp, text_eq
+from Rattle.rattle_search.types use Cell, Doc, Hit, Want
 from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, length, set, take
@@ -250,3 +250,144 @@ shifted (suc steps) m whole =
 -- squaring. 0 counts as 1, and more than 2^32 - 1 as that.
 abbrev pub logarithm : ℕ → ℕ
 logarithm n = shifted 31 (cond (eqb n 0) 1 (cond (ltb 4294967295 n) 4294967295 n)) 31
+
+-- How much a term that `having` of `documents` documents have should count.
+abbrev pub rarity : (documents having : ℕ) → ℕ
+rarity documents having =
+    logarithm (min (min (documents * 2) most + 2) most) - logarithm (min (min (having * 2) most + 1) most)
+
+-- A share is worked in 128 bits.
+abbrev pub wide : ℕ
+wide = 2 ^ 128 - 1
+
+abbrev pub times : ℕ → ℕ → ℕ
+times one other = min (one * other) wide
+
+abbrev pub plus : ℕ → ℕ → ℕ
+plus one other = min (one + other) wide
+
+abbrev pub quotient : (above below : ℕ) → ℕ
+quotient above below = cond (eqb below 0) 0 (cond (ltb most (above / below)) most (above / below))
+
+-- What `count` uses of a term are worth in a document of length `len`, times `weight`: BM25's
+-- saturation, with `k1` and `b` in thousandths, `total` the sum of the documents' lengths and
+-- `documents` their number.
+abbrev pub share : (k1 b total documents weight count len : ℕ) → ℕ
+share k1 b total documents weight count len =
+    let sum = cond (eqb total 0) 1 total in
+    quotient
+      (times (times (times (times weight count) (plus k1 1000)) 1000) sum)
+      (plus (times (times count 1000000) sum)
+        (times k1 (plus (times (1000 - b) sum) (times (times b len) documents))))
+
+-- ---- What the tally of a query is
+
+-- The count in a posting.
+abbrev pub count_of : ℕ → ℕ
+count_of posting = posting % 256
+
+-- A slot's document is in the index.
+abbrev pub live : Option Doc → Bool
+live none = false
+live (some doc) = doc.live
+
+-- A posting's document is in the index.
+abbrev pub live_at : (docs : List Doc) (posting : ℕ) → Bool
+live_at docs posting = live (get_elem? docs (slot_of posting))
+
+-- How many of the postings are of documents in the index, added to `count`.
+abbrev pub having : (docs : List Doc) (count : ℕ) → List ℕ → ℕ
+having docs count [] = count
+having docs count (posting ∷ rest) =
+    having docs (cond (live_at docs posting) (min (count + 1) most) count) rest
+
+-- One of the first `upto` wants has this text.
+abbrev pub named : (text : List ℕ) (upto : ℕ) → List Want → Bool
+named text zero _ = false
+named text (suc upto) [] = false
+named text (suc upto) (want ∷ rest) = cond (text_eq want.text text) true (named text upto rest)
+
+-- A want with this text is required.
+abbrev pub required : (text : List ℕ) → List Want → Bool
+required text [] = false
+required text (want ∷ rest) = cond (want.required && text_eq want.text text) true (required text rest)
+
+-- What a posting adds to its document's score: its share, if the document is in the index.
+-- `share` here is the share of a count in a document of some length.
+abbrev pub worth : (share : ℕ → ℕ → ℕ) (posting : ℕ) → Option Doc → ℕ
+worth share posting none = 0
+worth share posting (some doc) = cond doc.live (share (count_of posting) doc.len) 0
+
+-- A cell after one more posting for its slot.
+abbrev pub struck : (required : Bool) (part : ℕ) → Cell → Cell
+struck required part old =
+    record {
+      score = min (old.score + part) most;
+      found = cond required (min (old.found + 1) (2 ^ 32 - 1)) old.found;
+      hit = true;
+    }
+
+-- The cells after one more posting: its slot's cell is struck, if there is such a cell.
+abbrev pub strike : (required : Bool) (part slot : ℕ) (cells : List Cell) → Option Cell → List Cell
+strike required part slot cells none = cells
+strike required part slot cells (some old) = set cells slot (struck required part old)
+
+-- The cells after the postings of one term.
+abbrev pub marked_cells :
+    (share : ℕ → ℕ → ℕ) (docs : List Doc) (required : Bool) (cells : List Cell) → List ℕ → List Cell
+marked_cells share docs required cells [] = cells
+marked_cells share docs required cells (posting ∷ rest) =
+    marked_cells share docs required
+      (strike required (worth share posting (get_elem? docs (slot_of posting))) (slot_of posting) cells
+        (get_elem? cells (slot_of posting)))
+      rest
+
+-- The cells after one term of the query, whose postings are `list` if it has any. Only the first
+-- use of a term in a query weighs, by its rarity, and only a first use can be required.
+abbrev pub told :
+    (k1 b total documents : ℕ) (docs : List Doc) (first required : Bool) (cells : List Cell)
+    → Option (List ℕ)
+    → List Cell
+told k1 b total documents docs first required cells none = cells
+told k1 b total documents docs first required cells (some list) =
+    marked_cells (share k1 b total documents (cond first (rarity documents (having docs 0 list)) 0)) docs
+      required cells list
+
+-- The cells after the terms of a query from the one at `at` on.
+abbrev pub tallied_from :
+    (k1 b total documents : ℕ) (docs : List Doc) (terms : List (List ℕ × List ℕ)) (query : List Want)
+    (at : ℕ) (cells : List Cell)
+    → List Want
+    → List Cell
+tallied_from k1 b total documents docs terms query at cells [] = cells
+tallied_from k1 b total documents docs terms query at cells (want ∷ rest) =
+    tallied_from k1 b total documents docs terms query (at + 1)
+      (told k1 b total documents docs (not (named want.text at query))
+        (not (named want.text at query) && required want.text query) cells
+        (lookup (λ (key : List ℕ). text_cmp want.text key) terms))
+      rest
+
+-- A cell for each slot, with nothing found.
+abbrev pub empties : ℕ → List Cell
+empties zero = []
+empties (suc n) = empties n ++ [ blank ]
+
+-- The tally of a query: for each slot its score, how many of the required terms have a posting for
+-- it, and whether any term has. `k1` and `b` are the ranking's, `total` is the sum of the lengths
+-- of the documents and `documents` their number.
+abbrev pub tallied :
+    (k1 b total documents : ℕ) (docs : List Doc) (terms : List (List ℕ × List ℕ)) (query : List Want)
+    → List Cell
+tallied k1 b total documents docs terms query =
+    tallied_from k1 b total documents docs terms query 0 (empties (length docs)) query
+
+-- How many different terms of a query are required, from the one at `at` on, added to `count`.
+abbrev pub needed_from : (query : List Want) (at count : ℕ) → List Want → ℕ
+needed_from query at count [] = count
+needed_from query at count (want ∷ rest) =
+    needed_from query (at + 1)
+      (cond (not (named want.text at query) && required want.text query) (min (count + 1) (2 ^ 32 - 1)) count)
+      rest
+
+abbrev pub needed : List Want → ℕ
+needed query = needed_from query 0 0 query

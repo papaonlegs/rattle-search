@@ -1,12 +1,21 @@
 -- That the scores are what the spec says: the logarithm, the rarity of a term, the share of a posting.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.rattle_search.specs use HALF, logarithm, most, shifted, squared
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.rattle_search.crate.proofs.Found use length-push
+from Rattle.rattle_search.specs use
+    HALF, blank, count_of, empties, logarithm, most, named, required, shifted, squared, strike, struck
+from Rattle.rattle_search.types use Cell, Want
+from native.Bits use bit_and-two-pow-sub-one
+from Prim.Native.Nat use bit_and
+from native.List use get_elem?, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
 from native.Bool use
     eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff,
     ltb-eq-true_iff
-from std.Bool use Bool, cond, false, true
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- The logarithm
 
@@ -51,3 +60,106 @@ squared-small (suc left) m out _ small = grind (leb-eq-true_iff, leb-eq-false_if
 pub squared-end : (left m out : ℕ) → left ≤ 0 → squared left m out ≡ out
 squared-end zero m out _ = refl
 squared-end (suc left) m out never = absurd omega
+
+-- ---- The parts of a posting, and the wants of a query
+
+pub count-low : (posting : ℕ) → bit_and posting 255 ≡ count_of posting
+count-low posting = bit_and-two-pow-sub-one 8 posting
+
+pub named-none : (text : List ℕ) (left : ℕ) → named text left [] ≡ false
+named-none text zero = refl
+named-none text (suc left) = refl
+
+pub named-here : (text : List ℕ) (left : ℕ) (want : Want) (rest : List Want)
+    → ¬ (left ≡ 0)
+    → text_eq want.text text ≡ true
+    → named text left (want ∷ rest) ≡ true
+named-here text zero want rest never _ = absurd (never refl)
+named-here text (suc left) want rest _ same = ap (λ test. cond test true (named text left rest)) same
+
+pub named-next : (text : List ℕ) (left : ℕ) (want : Want) (rest : List Want)
+    → ¬ (left ≡ 0)
+    → text_eq want.text text ≡ false
+    → named text left (want ∷ rest) ≡ named text (left - 1) rest
+named-next text zero want rest never _ = absurd (never refl)
+named-next text (suc left) want rest _ differs =
+    let same : left ≡ suc left - 1 = omega in
+    ap (λ test. cond test true (named text left rest)) differs ∙ ap (λ count. named text count rest) same
+
+both-true : (one other rest : Bool) → one ≡ true → other ≡ true → cond (one && other) true rest ≡ true
+both-true true true rest _ _ = refl
+both-true true false rest _ never = absurd (cc only never)
+both-true false other rest never _ = absurd (cc only never)
+
+one-false : (one other rest : Bool) → one ≡ false → cond (one && other) true rest ≡ rest
+one-false false other rest _ = refl
+one-false true other rest never = absurd (cc only never)
+
+other-false : (one other rest : Bool) → other ≡ false → cond (one && other) true rest ≡ rest
+other-false true false rest _ = refl
+other-false false false rest _ = refl
+other-false one true rest never = absurd (cc only never)
+
+pub required-here : (text : List ℕ) (want : Want) (rest : List Want)
+    → want.required ≡ true
+    → text_eq want.text text ≡ true
+    → required text (want ∷ rest) ≡ true
+required-here text want rest = both-true want.required (text_eq want.text text) (required text rest)
+
+pub required-free : (text : List ℕ) (want : Want) (rest : List Want)
+    → want.required ≡ false
+    → required text (want ∷ rest) ≡ required text rest
+required-free text want rest = one-false want.required (text_eq want.text text) (required text rest)
+
+pub required-other : (text : List ℕ) (want : Want) (rest : List Want)
+    → text_eq want.text text ≡ false
+    → required text (want ∷ rest) ≡ required text rest
+required-other text want rest = other-false want.required (text_eq want.text text) (required text rest)
+
+pub get-beyond : {A : Type 0} (list : List A) (slot : ℕ) → (slot < length list → ⊥) → get_elem? list slot ≡ none
+get-beyond [] slot _ = refl
+get-beyond (first ∷ rest) zero never = absurd (never omega)
+get-beyond (first ∷ rest) (suc slot) never = get-beyond rest slot (λ fits. never omega)
+
+-- ---- The cells of a tally
+
+-- Writing a cell with one more posting is striking it.
+pub strike-set : (required : Bool) (part slot : ℕ) (cells after : List Cell) (old : Cell) (score found : ℕ)
+    → get_elem? cells slot ≡ some old
+    → after ≡ set cells slot (record { score = score; found = found; hit = true })
+    → score ≡ min (old.score + part) most
+    → found ≡ cond required (min (old.found + 1) (2 ^ 32 - 1)) old.found
+    → after ≡ strike required part slot cells (get_elem? cells slot)
+strike-set required part slot cells after old score found got is score_is found_is =
+    let scored : after ≡ set cells slot (record { score = min (old.score + part) most; found = found; hit = true }) =
+      subst (λ it. after ≡ set cells slot (record { score = it; found = found; hit = true })) score_is is in
+    subst
+      (λ it. after ≡ set cells slot (record { score = min (old.score + part) most; found = it; hit = true }))
+      found_is scored
+    ∙ sym (ap (λ it. strike required part slot cells it) got)
+
+-- A slot that has no cell is left alone.
+pub strike-none : (required : Bool) (part slot : ℕ) (cells : List Cell)
+    → get_elem? cells slot ≡ none
+    → cells ≡ strike required part slot cells (get_elem? cells slot)
+strike-none required part slot cells got = sym (ap (λ it. strike required part slot cells it) got)
+
+-- One more cell with nothing found.
+pub empties-more : (cells : List Cell)
+    → cells ≡ empties (length cells)
+    → cells ++ [ blank ] ≡ empties (length (cells ++ [ blank ]))
+empties-more cells same = ap (λ list. list ++ [ blank ]) same ∙ ap empties (sym (length-push cells))
+
+pub and-both : (one other : Bool) → one ≡ true → other ≡ true → (one && other) ≡ true
+and-both true true _ _ = refl
+and-both true false _ never = absurd (cc only never)
+and-both false other never _ = absurd (cc only never)
+
+pub and-left : (one other : Bool) → one ≡ false → (one && other) ≡ false
+and-left false other _ = refl
+and-left true other never = absurd (cc only never)
+
+pub and-right : (one other : Bool) → other ≡ false → (one && other) ≡ false
+and-right true false _ = refl
+and-right false false _ = refl
+and-right one true never = absurd (cc only never)

@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.rattle_search.crate.needs as needs
 from Rattle.rattle_search.crate.proofs.Order use ahead-end, ahead-more, ahead-stop, length-placed
 from Rattle.rattle_search.crate.proofs.Found use
@@ -12,19 +12,23 @@ from Rattle.rattle_search.crate.proofs.Inside use
     inside-inserted-to, inside-more, inside-removed-to, inside-same
 from Rattle.rattle_search.crate.proofs.Missed use search-chosen
 from Rattle.rattle_search.crate.proofs.Score use
-    shifted-end, shifted-high, shifted-low, squared-big, squared-end, squared-small, started-most, started-same,
-    started-zero
+    and-both, and-left, and-right, count-low, empties-more, get-beyond, named-here, named-next, named-none, required-free, required-here, required-other, shifted-end,
+    shifted-high, shifted-low, squared-big, squared-end, squared-small, started-most, started-same, started-zero,
+    strike-none, strike-set
 from Rattle.rattle_search.crate.proofs.Search use search-facts
 from Rattle.rattle_search.specs use
     Climbing, HALF, Inside, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked,
-    marked_all, most, placed, shifted, slot_of, squared, top
+    count_of, empties, having, live, live_at, logarithm, marked_all, marked_cells, most, named, needed, needed_from,
+    or_none, placed, postings, rarity, required, share, shifted, slot_of, squared, strike, tallied, tallied_from, told, top, worth
 from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
+from Rattle.core.specs.Traits.Cmp use text_cmp, text_eq
+from Rattle.std.specs.Collections.BTree use lookup, seen
 from Rattle.rattle_search.types use Cell, Hit
 from native.List use drop, get_elem?, length, length-map, lengths, set, set_of_length-le, take
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Option use some
+from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Keeping the best k
@@ -100,17 +104,245 @@ impl-Index-mark-loop-posting-preserved known =
               (omega only (way.if-slot-len.is, known.len.ensures.value,
                 length-map cells (λ (it : Cell). it.hit))))
       ] in
-    ap (λ flags. marked flags known.borrow-next.new)
-      (seen ∙ ap (λ slot. set (hits cells) slot true) known.slot_of-slot.ensures.value)
-    ∙ sym (ap (λ list. marked (hits cells) list) step)
-    ∙ known.loop-posting.invariant
+    let posting = known.in-Some.field-0.now in
+    let docs = known.args.self.now.docs in
+    let required = known.args.required in
+    let weigh =
+      share known.args.self.now.k1 known.args.self.now.b known.args.self.now.total
+        (length known.args.self.now.slots) known.args.weight in
+    let part = known.match-get.part in
+    let same : get_elem? docs at ≡ get_elem? known.deref.result.now at =
+      sym (ap (λ list. get_elem? list at) known.deref.ensures.value) in
+    let part_is : part ≡ worth weigh posting (get_elem? docs at) =
+      elim known.match-get.branch [
+        | inl way ↦
+            let doc = way.in-Some-get.field-0.now in
+            let got : get_elem? docs at ≡ some doc =
+              same ∙ (rw way.in-Some-get.is at known.get.ensures.value).1 in
+            way.part-is
+            ∙ elim way.if-live.branch [
+                | inl alive ↦
+                    alive.part-is ∙ alive.share-part.ensures.value
+                    ∙ ap (λ count. weigh count doc.len) alive.count_of.ensures.value
+                    ∙ sym (ap (λ test. cond test (weigh (count_of posting) doc.len) 0) alive.if-live.is)
+                | inr dead ↦
+                    dead.part-is
+                    ∙ sym (ap (λ test. cond test (weigh (count_of posting) doc.len) 0) dead.if-live.is)
+              ]
+            ∙ sym (ap (λ it. worth weigh posting it) got)
+        | inr way ↦
+            let got : get_elem? docs at ≡ none =
+              same
+              ∙ get-beyond known.deref.result.now at (rw way.in-None.is at known.get.ensures.value) in
+            way.part-is ∙ sym (ap (λ it. worth weigh posting it) got)
+      ] in
+    let struck_is : known.if-slot-len.cells ≡ strike required part at cells (get_elem? cells at) =
+      elim known.if-slot-len.branch [
+        | inl way ↦
+            let old = way.element-value.value in
+            strike-set required part at cells known.if-slot-len.cells old way.saturating_add.result
+              way.if-required.found
+              (grind only (way.element-value.is, way.deref-old.ensures.value))
+              (grind only (way.cells-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after,
+                way.end-value))
+              way.saturating_add.ensures.value
+              (elim way.if-required.branch [
+                | inl needs ↦
+                    needs.found-is ∙ needs.saturating_add-found.ensures.value
+                    ∙ sym (ap (λ test. cond test (min (old.found + 1) (2 ^ 32 - 1)) old.found)
+                        needs.if-required.is)
+                | inr helps ↦
+                    helps.found-is
+                    ∙ sym (ap (λ test. cond test (min (old.found + 1) (2 ^ 32 - 1)) old.found)
+                        helps.if-required.is)
+              ])
+        | inr way ↦
+            way.cells-is
+            ∙ strike-none required part at cells
+                (get-past cells at (omega only (way.if-slot-len.is, known.len.ensures.value)))
+      ] in
+    let slot_is : at ≡ slot_of posting = known.slot_of-slot.ensures.value in
+    (ap (λ flags. marked flags known.borrow-next.new)
+       (seen ∙ ap (λ slot. set (hits cells) slot true) known.slot_of-slot.ensures.value)
+     ∙ sym (ap (λ list. marked (hits cells) list) step)
+     ∙ known.loop-posting.invariant.0,
+     ap (λ list. marked_cells weigh docs required list known.borrow-next.new)
+       (struck_is
+        ∙ ap (λ it. strike required it at cells (get_elem? cells at)) part_is
+        ∙ ap
+            (λ slot.
+              strike required (worth weigh posting (get_elem? docs slot)) slot cells (get_elem? cells slot))
+            slot_is)
+     ∙ sym (ap (λ list. marked_cells weigh docs required cells list) step)
+     ∙ known.loop-posting.invariant.1)
+
+pub impl-Index-mark-returns-clause-cells : needs.impl-Index-mark-returns-clause-cells-goal {𝓁}
+impl-Index-mark-returns-clause-cells known =
+    let ends : known.loop-posting.posting-iterator ≡ [] =
+      (rw known.in-None-next.is at known.next.ensures.value.lower).0 in
+    known.end-cells
+    ∙ sym
+        (ap
+          (λ list.
+            marked_cells
+              (share known.args.self.now.k1 known.args.self.now.b known.args.self.now.total
+                (length known.args.self.now.slots) known.args.weight)
+              known.args.self.now.docs known.args.required known.loop-posting.cells list)
+          ends)
+    ∙ known.loop-posting.invariant.1
 
 pub impl-Index-tally-loop-cells-preserved : needs.impl-Index-tally-loop-cells-preserved-goal {𝓁}
 impl-Index-tally-loop-cells-preserved known =
     let pushed : known.borrow-push.new ≡ known.loop-cells.cells ++ [ blank ] = known.push.ensures.value in
     (omega (lengths, ap length pushed, known.loop-cells-test.is, known.len.ensures.value),
      subst (λ list. hits list ≡ blanks (length list)) (sym pushed)
-       (blanks-more known.loop-cells.cells known.loop-cells.invariant.1))
+       (blanks-more known.loop-cells.cells known.loop-cells.invariant.1),
+     subst (λ list. list ≡ empties (length list)) (sym pushed)
+       (empties-more known.loop-cells.cells known.loop-cells.invariant.2))
+
+pub impl-Index-tally-loop-want-preserved : needs.impl-Index-tally-loop-want-preserved-goal {𝓁}
+impl-Index-tally-loop-want-preserved known =
+    let step : known.loop-want.want-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let want = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let self = known.args.self.now in
+    let query = known.args.query.now in
+    let at = known.loop-want.at in
+    let cells = known.loop-want.cells in
+    let count = known.loop-want.needed in
+    let documents = length self.slots in
+    let first = not (named want.text at query) in
+    let wanted = first && required want.text query in
+    let first_is : known.first.result ≡ first =
+      known.first.is
+      ∙ ap not (known.is_named.ensures.value ∙ ap (λ text. named text at query) known.as_str.ensures.value) in
+    let wanted_is : known.after-if-first.required ≡ wanted =
+      elim known.after-if-first.branch [
+        | inl way ↦
+            way.required-is
+            ∙ sym (and-both first (required want.text query)
+                (sym first_is ∙ way.if-first.is)
+                (sym (ap (λ text. required text query) way.as_str-then-first.ensures.value)
+                 ∙ sym way.is_required.ensures.value ∙ way.if-is_required.is))
+        | inr way ↦
+            way.required-is
+            ∙ sym (elim way.not-then-first.branch [
+                | inl later ↦ and-left first (required want.text query) (sym first_is ∙ later.if-first.is)
+                | inr free ↦
+                    and-right first (required want.text query)
+                      (sym (ap (λ text. required text query) free.as_str-then-first.ensures.value)
+                       ∙ sym free.is_required.ensures.value ∙ free.if-is_required.is)
+              ])
+      ] in
+    let count_is : known.if-required.needed ≡ cond wanted (min (count + 1) (2 ^ 32 - 1)) count =
+      elim known.if-required.branch [
+        | inl way ↦
+            way.needed-is ∙ way.saturating_add-needed.ensures.value
+            ∙ sym (ap (λ test. cond test (min (count + 1) (2 ^ 32 - 1)) count)
+                (sym wanted_is ∙ way.if-required.is))
+        | inr way ↦
+            way.needed-is
+            ∙ sym (ap (λ test. cond test (min (count + 1) (2 ^ 32 - 1)) count)
+                (sym wanted_is ∙ way.if-required.is))
+      ] in
+    let looked : seen known.get.result ≡ lookup (λ (key : List ℕ). text_cmp want.text key) self.terms =
+      subst (λ text. seen known.get.result ≡ lookup (λ (key : List ℕ). text_cmp text key) self.terms)
+        known.as_str-2.ensures.value known.get.ensures.value in
+    let cells_are :
+        (hits known.match-get.cells ≡ marked (hits cells) (postings self.terms want.text))
+        × (known.match-get.cells
+           ≡ told self.k1 self.b self.total documents self.docs first wanted cells
+               (lookup (λ (key : List ℕ). text_cmp want.text key) self.terms)) =
+      elim known.match-get.branch [
+        | inl way ↦
+            let list = way.in-Some-get.field-0.now in
+            let found : lookup (λ (key : List ℕ). text_cmp want.text key) self.terms ≡ some list =
+              sym looked ∙ ap (λ it. seen it) way.in-Some-get.is in
+            let weight_is :
+                way.if-first-in-Some.weight ≡ cond first (rarity documents (having self.docs 0 list)) 0 =
+              elim way.if-first-in-Some.branch [
+                | inl weighs ↦
+                    weighs.weight-is ∙ weighs.rarity-weight.ensures.value
+                    ∙ ap (λ n. rarity n weighs.having.result) weighs.len-then-first.ensures.value
+                    ∙ ap (λ n. rarity documents n)
+                        (weighs.having.ensures.value
+                         ∙ ap (λ postings. having self.docs 0 postings) weighs.as_slice.ensures.value)
+                    ∙ sym (ap (λ test. cond test (rarity documents (having self.docs 0 list)) 0)
+                        (sym first_is ∙ weighs.if-first-in-Some.is))
+                | inr later ↦
+                    later.weight-is
+                    ∙ sym (ap (λ test. cond test (rarity documents (having self.docs 0 list)) 0)
+                        (sym first_is ∙ later.if-first-in-Some.is))
+              ] in
+            (ap hits way.cells-is ∙ way.mark.ensures.value
+             ∙ ap (λ postings. marked (hits cells) postings) way.as_slice-in-Some.ensures.value
+             ∙ sym (ap (λ it. marked (hits cells) (or_none it)) found),
+             way.cells-is ∙ way.mark.ensures.cells
+             ∙ ap
+                 (λ postings.
+                   marked_cells (share self.k1 self.b self.total documents way.if-first-in-Some.weight) self.docs
+                     known.after-if-first.required cells postings)
+                 way.as_slice-in-Some.ensures.value
+             ∙ ap
+                 (λ weight.
+                   marked_cells (share self.k1 self.b self.total documents weight) self.docs
+                     known.after-if-first.required cells list)
+                 weight_is
+             ∙ ap
+                 (λ needs.
+                   marked_cells
+                     (share self.k1 self.b self.total documents
+                       (cond first (rarity documents (having self.docs 0 list)) 0))
+                     self.docs needs cells list)
+                 wanted_is
+             ∙ sym (ap (λ it. told self.k1 self.b self.total documents self.docs first wanted cells it) found))
+        | inr way ↦
+            let found : lookup (λ (key : List ℕ). text_cmp want.text key) self.terms ≡ none =
+              sym looked ∙ ap (λ it. seen it) way.in-None.is in
+            (ap hits way.cells-is ∙ sym (ap (λ it. marked (hits cells) (or_none it)) found),
+             way.cells-is
+             ∙ sym (ap (λ it. told self.k1 self.b self.total documents self.docs first wanted cells it) found))
+      ] in
+    (omega only (known.loop-want.invariant.0, ap length step, known.at.is),
+     ap (λ flags. marked_all self.terms flags rest) cells_are.0
+     ∙ sym (ap (λ list. marked_all self.terms (hits cells) list) step)
+     ∙ known.loop-want.invariant.1,
+     ap
+       (λ n.
+         tallied_from self.k1 self.b self.total documents self.docs self.terms query n known.match-get.cells rest)
+       known.at.is
+     ∙ ap
+         (λ list. tallied_from self.k1 self.b self.total documents self.docs self.terms query (at + 1) list rest)
+         cells_are.1
+     ∙ sym
+         (ap (λ list. tallied_from self.k1 self.b self.total documents self.docs self.terms query at cells list)
+           step)
+     ∙ known.loop-want.invariant.2,
+     ap (λ n. needed_from query n known.if-required.needed rest) known.at.is
+     ∙ ap (λ total. needed_from query (at + 1) total rest) count_is
+     ∙ sym (ap (λ list. needed_from query at count list) step)
+     ∙ known.loop-want.invariant.3)
+
+pub impl-Index-tally-returns-clause-cells : needs.impl-Index-tally-returns-clause-cells-goal {𝓁}
+impl-Index-tally-returns-clause-cells known =
+    let ends : known.loop-want.want-iterator ≡ [] =
+      (rw known.in-None-next.is at known.next.ensures.value.lower).0 in
+    let self = known.args.self.now in
+    sym
+      (ap
+        (λ list.
+          tallied_from self.k1 self.b self.total (length self.slots) self.docs self.terms known.args.query.now
+            known.loop-want.at known.loop-want.cells list)
+        ends)
+    ∙ known.loop-want.invariant.2
+
+pub impl-Index-tally-returns-clause-needed : needs.impl-Index-tally-returns-clause-needed-goal {𝓁}
+impl-Index-tally-returns-clause-needed known =
+    let ends : known.loop-want.want-iterator ≡ [] =
+      (rw known.in-None-next.is at known.next.ensures.value.lower).0 in
+    sym (ap (λ list. needed_from known.args.query.now known.loop-want.at known.loop-want.needed list) ends)
+    ∙ known.loop-want.invariant.3
 
 pub impl-Index-tally-overflow_add-at : needs.impl-Index-tally-overflow_add-at-goal {𝓁}
 impl-Index-tally-overflow_add-at known =
@@ -407,3 +639,140 @@ pub log2-returns : needs.log2-returns-goal {𝓁}
 log2-returns known =
     sym (squared-end known.loop-left-2.left known.loop-left-2.m known.loop-left-2.out known.loop-left-2-test.is)
     ∙ known.loop-left-2.invariant
+
+pub rarity-returns : needs.rarity-returns-goal {𝓁}
+rarity-returns known =
+    cc only (known.saturating_mul.ensures.value, known.saturating_add-above.ensures.value,
+             known.saturating_mul-2.ensures.value, known.saturating_add-below.ensures.value,
+             known.log2.ensures.value, known.log2-2.ensures.value, known.saturating_sub.ensures.value)
+
+-- ---- The parts of a posting, and the wants of a query
+
+pub count_of-returns : needs.count_of-returns-goal {𝓁}
+count_of-returns known = count-low known.args.posting
+
+pub is_named-returns-then-left-eq0 : needs.is_named-returns-then-left-eq0-goal {𝓁}
+is_named-returns-then-left-eq0 known =
+    subst
+      (λ left.
+        named known.args.text.now left known.loop-want.want-iterator
+        ≡ named known.args.text.now known.args.upto known.args.query.now)
+      known.if-left-eq0.is known.loop-want.invariant
+
+pub is_named-returns-then-eq : needs.is_named-returns-then-eq-goal {𝓁}
+is_named-returns-then-eq known =
+    let step : known.loop-want.want-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let same : text_eq known.in-Some.field-0.now.text known.args.text.now ≡ true =
+      sym (ap (λ text. text_eq text known.args.text.now) known.as_str.ensures.value)
+      ∙ sym known.eq.ensures.value ∙ known.if-eq.is in
+    sym (named-here known.args.text.now known.loop-want.left known.in-Some.field-0.now known.borrow-next.new
+        known.if-left-eq0.is same)
+    ∙ sym (ap (λ list. named known.args.text.now known.loop-want.left list) step)
+    ∙ known.loop-want.invariant
+
+pub is_named-loop-want-preserved : needs.is_named-loop-want-preserved-goal {𝓁}
+is_named-loop-want-preserved known =
+    let step : known.loop-want.want-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let differs : text_eq known.in-Some.field-0.now.text known.args.text.now ≡ false =
+      sym (ap (λ text. text_eq text known.args.text.now) known.as_str.ensures.value)
+      ∙ sym known.eq.ensures.value ∙ known.if-eq.is in
+    ap (λ left. named known.args.text.now left known.borrow-next.new) known.left.is
+    ∙ sym (named-next known.args.text.now known.loop-want.left known.in-Some.field-0.now known.borrow-next.new
+        known.if-left-eq0.is differs)
+    ∙ sym (ap (λ list. named known.args.text.now known.loop-want.left list) step)
+    ∙ known.loop-want.invariant
+
+pub is_named-returns : needs.is_named-returns-goal {𝓁}
+is_named-returns known =
+    let ends : known.loop-want.want-iterator ≡ [] =
+      (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (named-none known.args.text.now known.loop-want.left)
+    ∙ sym (ap (λ list. named known.args.text.now known.loop-want.left list) ends)
+    ∙ known.loop-want.invariant
+
+pub is_required-returns-then-eq : needs.is_required-returns-then-eq-goal {𝓁}
+is_required-returns-then-eq known =
+    let step : known.loop-want.want-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let same : text_eq known.in-Some.field-0.now.text known.args.text.now ≡ true =
+      sym (ap (λ text. text_eq text known.args.text.now) known.as_str.ensures.value)
+      ∙ sym known.eq.ensures.value ∙ known.if-eq.is in
+    sym (required-here known.args.text.now known.in-Some.field-0.now known.borrow-next.new known.if-required.is same)
+    ∙ sym (ap (λ list. required known.args.text.now list) step)
+    ∙ known.loop-want.invariant
+
+pub is_required-loop-want-preserved : needs.is_required-loop-want-preserved-goal {𝓁}
+is_required-loop-want-preserved known =
+    let step : known.loop-want.want-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let want = known.in-Some.field-0.now in
+    let skip : required known.args.text.now (want ∷ known.borrow-next.new)
+               ≡ required known.args.text.now known.borrow-next.new =
+      elim known.not-then-required.branch [
+        | inl way ↦ required-free known.args.text.now want known.borrow-next.new way.if-required.is
+        | inr way ↦
+            required-other known.args.text.now want known.borrow-next.new
+              (sym (ap (λ text. text_eq text known.args.text.now) way.as_str.ensures.value)
+               ∙ sym way.eq.ensures.value ∙ way.if-eq.is)
+      ] in
+    sym skip
+    ∙ sym (ap (λ list. required known.args.text.now list) step)
+    ∙ known.loop-want.invariant
+
+pub is_required-returns : needs.is_required-returns-goal {𝓁}
+is_required-returns known =
+    let ends : known.loop-want.want-iterator ≡ [] =
+      (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (ap (λ list. required known.args.text.now list) ends) ∙ known.loop-want.invariant
+
+pub impl-Index-having-loop-posting-preserved : needs.impl-Index-having-loop-posting-preserved-goal {𝓁}
+impl-Index-having-loop-posting-preserved known =
+    let step : known.loop-posting.posting-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let docs = known.args.self.now.docs in
+    let count = known.loop-posting.count in
+    let next : known.if-is_live.count
+               ≡ cond (live_at docs known.in-Some.field-0.now) (min (count + 1) most) count =
+      elim known.if-is_live.branch [
+        | inl way ↦
+            way.count-is ∙ way.saturating_add-count.ensures.value
+            ∙ sym (ap (λ test. cond test (min (count + 1) most) count)
+                (sym known.is_live.ensures.value ∙ way.if-is_live.is))
+        | inr way ↦
+            way.count-is
+            ∙ sym (ap (λ test. cond test (min (count + 1) most) count)
+                (sym known.is_live.ensures.value ∙ way.if-is_live.is))
+      ] in
+    ap (λ total. having docs total known.borrow-next.new) next
+    ∙ sym (ap (λ list. having docs count list) step)
+    ∙ known.loop-posting.invariant
+
+pub impl-Index-having-returns : needs.impl-Index-having-returns-goal {𝓁}
+impl-Index-having-returns known =
+    let ends : known.loop-posting.posting-iterator ≡ [] =
+      (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (ap (λ list. having known.args.self.now.docs known.loop-posting.count list) ends)
+    ∙ known.loop-posting.invariant
+
+pub is_live-returns : needs.is_live-returns-goal {𝓁}
+is_live-returns known =
+    let docs = known.args.docs.now in
+    let same : docs ≡ known.deref.result.now = sym known.deref.ensures.value in
+    let at : slot_of known.args.posting ≡ known.slot_of.result = sym known.slot_of.ensures.value in
+    elim known.match-get.branch [
+      | inl way ↦
+          let got = rw way.in-Some.is at known.get.ensures.value in
+          way.value-is
+          ∙ sym (ap live
+              (ap (λ list. get_elem? list (slot_of known.args.posting)) same
+               ∙ ap (λ slot. get_elem? known.deref.result.now slot) at ∙ got.1))
+      | inr way ↦
+          let never = rw way.in-None.is at known.get.ensures.value in
+          way.value-is
+          ∙ sym (ap live
+              (ap (λ list. get_elem? list (slot_of known.args.posting)) same
+               ∙ ap (λ slot. get_elem? known.deref.result.now slot) at
+               ∙ get-beyond known.deref.result.now known.slot_of.result never))
+    ]

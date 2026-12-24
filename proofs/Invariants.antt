@@ -5,9 +5,10 @@ from native.List use drop, length
 from std.List use [], ◌++◌
 from Rattle.rattle_search.crate.given {𝓁} use
     keep-given, best_of-given, impl-Index-mark-given, impl-Index-tally-given,
-    impl-Index-candidates-given, log2-given
+    impl-Index-candidates-given, log2-given, is_named-given, is_required-given, impl-Index-having-given
 from Rattle.rattle_search.specs use
-    ahead, blanks, gathered, hits, kept_all, logarithm, marked, marked_all, shifted, squared
+    ahead, blanks, empties, gathered, having, hits, kept_all, logarithm, marked, marked_all, marked_cells, named,
+    needed, needed_from, required, share, shifted, squared, tallied, tallied_from
 from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
 
 -- The hits before `at` are not better than the new one.
@@ -33,19 +34,31 @@ best_of = record {
 abbrev pub impl-Index-mark : impl-Index-mark-given
 impl-Index-mark = record {
   loop-posting = λ now.
-      marked (hits now.cells.old) now.posting-iterator
-      ≡ marked (hits now.args.cells.old) now.list.now;
+      (marked (hits now.cells.old) now.posting-iterator ≡ marked (hits now.args.cells.old) now.list.now)
+      × (marked_cells
+          (share now.self.now.k1 now.self.now.b now.self.now.total (length now.self.now.slots) now.weight)
+          now.self.now.docs now.required now.cells.old now.posting-iterator
+        ≡ marked_cells
+            (share now.self.now.k1 now.self.now.b now.self.now.total (length now.self.now.slots) now.weight)
+            now.self.now.docs now.required now.args.cells.old now.list.now);
 }
 
 abbrev pub impl-Index-tally : impl-Index-tally-given
 impl-Index-tally = record {
   loop-cells = λ now.
-      (length now.cells ≤ now.slots) × (hits now.cells ≡ blanks (length now.cells));
+      (length now.cells ≤ now.slots)
+      × (hits now.cells ≡ blanks (length now.cells))
+      × (now.cells ≡ empties (length now.cells));
   loop-cells-measure = λ now. now.slots - length now.cells;
   loop-want = λ now.
       (now.at + length now.want-iterator ≡ length now.query.now)
       × (marked_all now.self.now.terms (hits now.cells) now.want-iterator
-        ≡ marked_all now.self.now.terms (blanks (length now.self.now.docs)) now.query.now);
+        ≡ marked_all now.self.now.terms (blanks (length now.self.now.docs)) now.query.now)
+      × (tallied_from now.self.now.k1 now.self.now.b now.self.now.total (length now.self.now.slots)
+          now.self.now.docs now.self.now.terms now.query.now now.at now.cells now.want-iterator
+        ≡ tallied now.self.now.k1 now.self.now.b now.self.now.total (length now.self.now.slots)
+            now.self.now.docs now.self.now.terms now.query.now)
+      × (needed_from now.query.now now.at now.needed now.want-iterator ≡ needed now.query.now);
 }
 
 -- The hits so far, and then those of the entries that are left, are those of all.
@@ -64,4 +77,23 @@ log2 = record {
   loop-left-measure = λ now. now.left;
   loop-left-2 = λ now. squared now.left now.m now.out ≡ logarithm now.n;
   loop-left-2-measure = λ now. now.left;
+}
+
+-- Whether one of the wants that are left to look at has the text.
+abbrev pub is_named : is_named-given
+is_named = record {
+  loop-want = λ now.
+      named now.text.now now.left now.want-iterator ≡ named now.text.now now.upto now.query.now;
+}
+
+abbrev pub is_required : is_required-given
+is_required = record {
+  loop-want = λ now. required now.text.now now.want-iterator ≡ required now.text.now now.query.now;
+}
+
+-- The count so far, and then the postings that are left.
+abbrev pub impl-Index-having : impl-Index-having-given
+impl-Index-having = record {
+  loop-posting = λ now.
+      having now.self.now.docs now.count now.posting-iterator ≡ having now.self.now.docs 0 now.list.now;
 }

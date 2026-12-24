@@ -29,7 +29,7 @@ blanks-push : (n : ℕ) → blanks n ++ [ false ] ≡ blanks (suc n)
 blanks-push zero = refl
 blanks-push (suc n) = ap (λ list. false ∷ list) (blanks-push n)
 
-length-push : (cells : List Cell) → length (cells ++ [ blank ]) ≡ suc (length cells)
+pub length-push : (cells : List Cell) → length (cells ++ [ blank ]) ≡ suc (length cells)
 length-push [] = refl
 length-push (cell ∷ rest) = ap suc (length-push rest)
 
