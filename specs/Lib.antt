@@ -1,0 +1,46 @@
+-- What the contracts of rattle_search speak of. Read this file to know what they promise.
+
+from Prim.Native.Nat use suc, ℕ, ◌-◌
+from Rattle.rattle_search.types use Hit
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, not, ◌&&◌
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+
+-- ---- The order of results
+
+-- `one` comes before `other`. With `all_first`, a hit with every required term comes before one
+-- without. Then the higher score comes first, and on equal scores the lower id.
+abbrev pub better : (all_first : Bool) (one other : Hit) → Bool
+better all_first one other =
+    cond (all_first && not (cond one.all other.all (not other.all))) one.all
+      (cond (eqb one.score other.score) (ltb one.id other.id) (ltb other.score one.score))
+
+-- ---- Keeping the best k, with the worst first
+
+-- How many hits at the front are not better than `hit`.
+abbrev pub ahead : (all_first : Bool) (hit : Hit) → List Hit → ℕ
+ahead all_first hit [] = 0
+ahead all_first hit (first ∷ rest) = cond (better all_first first hit) 0 (suc (ahead all_first hit rest))
+
+-- `hit` put before the first hit that is better than it.
+abbrev pub placed : (all_first : Bool) (hit : Hit) → List Hit → List Hit
+placed all_first hit hits =
+    take (ahead all_first hit hits) hits ++ hit ∷ drop (ahead all_first hit hits) hits
+
+-- The last `k` of a list.
+abbrev pub last_k : {A : Type 0} (k : ℕ) → List A → List A
+last_k k list = drop (length list - k) list
+
+-- The best `k` of some hits and one more.
+abbrev pub kept : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit) → List Hit
+kept all_first k best hit = last_k k (placed all_first hit best)
+
+-- The best `k` of what was kept so far and the hits that are left.
+abbrev pub kept_all : (all_first : Bool) (k : ℕ) (best : List Hit) → List Hit → List Hit
+kept_all all_first k best [] = best
+kept_all all_first k best (hit ∷ rest) = kept_all all_first k (kept all_first k best hit) rest
+
+-- The best `k` of some hits, best first.
+abbrev pub top : (all_first : Bool) (k : ℕ) → List Hit → List Hit
+top all_first k hits = reverse (kept_all all_first k [] hits)

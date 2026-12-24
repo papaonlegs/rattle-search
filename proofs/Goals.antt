@@ -1,0 +1,66 @@
+-- The goals that the default tactic leaves open.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.rattle_search.crate.needs as needs
+from Rattle.rattle_search.crate.proofs.Order use ahead-end, ahead-more, ahead-stop, length-placed
+from Rattle.rattle_search.specs use ahead, better, kept, kept_all, last_k, placed
+from Rattle.rattle_search.types use Hit
+from native.List use drop, get_elem?, length, lengths, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Keeping the best k
+
+pub keep-loop-at-preserved : needs.keep-loop-at-preserved-goal {𝓁}
+keep-loop-at-preserved known =
+    let old = known.args.best.old in
+    let at = known.loop-at.at in
+    let it = known.element-value.value in
+    let is : get_elem? old at ≡ some it =
+      grind only (known.deref.ensures.value, known.element-value.is) in
+    let no : better known.args.all_first it known.args.hit ≡ false =
+      sym known.better.ensures.value ∙ known.if-not-better.is in
+    let more = ahead-more known.args.all_first known.args.hit old at it is no in
+    let next : ahead known.args.all_first known.args.hit (drop known.at.result old)
+        ≡ ahead known.args.all_first known.args.hit (drop (at + 1) old) =
+      ap (λ next. ahead known.args.all_first known.args.hit (drop next old)) known.at.is in
+    (omega only (known.if-at-len.is, known.len.ensures.value, known.at.is),
+     omega only (known.loop-at.invariant.1, more, next, known.at.is))
+
+pub keep-returns : needs.keep-returns-goal {𝓁}
+keep-returns known =
+    let all_first = known.args.all_first in
+    let hit = known.args.hit in
+    let old = known.args.best.old in
+    let at = known.loop-at.at in
+    let stops : ahead all_first hit (drop at old) ≡ 0 =
+      elim known.not-then-at-len.branch [
+        | inl way ↦
+            ahead-end all_first hit old at (omega only (way.if-at-len.is, known.len.ensures.value))
+        | inr way ↦
+            ahead-stop all_first hit old at way.element-value.value
+              (grind only (way.deref.ensures.value, way.element-value.is))
+              (sym way.better.ensures.value ∙ way.if-not-better.is)
+      ] in
+    let is_at : at ≡ ahead all_first hit old = omega only (known.loop-at.invariant.1, stops) in
+    let put : known.borrow-insert.new ≡ placed all_first hit old =
+      known.insert.ensures.value ∙ ap (λ n. take n old ++ hit ∷ drop n old) is_at in
+    let longer = length-placed all_first hit old in
+    elim known.if-len-k-2.branch [
+      | inl way ↦
+          let one : length (placed all_first hit old) - known.args.k ≡ 1 =
+            omega only (ap length put, known.len-2.ensures.value, way.if-len-k-2.is, known.requires,
+              longer) in
+          way.remove.ensures.rest
+          ∙ ap (λ list. drop 1 list) put
+          ∙ ap (λ n. drop n (placed all_first hit old)) (sym one)
+      | inr way ↦
+          let zero : length (placed all_first hit old) - known.args.k ≡ 0 =
+            omega only (ap length put, known.len-2.ensures.value, way.if-len-k-2.is) in
+          way.end-best ∙ put ∙ ap (λ n. drop n (placed all_first hit old)) (sym zero)
+    ]

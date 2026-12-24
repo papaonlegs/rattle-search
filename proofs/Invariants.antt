@@ -1,12 +1,27 @@
 from RattleGenerated.Prelude use ThisTarget, ◌≡◌, ⊤
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
-from native.List use length
+from native.List use drop, length
+from std.List use []
 from Rattle.rattle_search.crate.given {𝓁} use
-    keep-given
+    keep-given, best_of-given
+from Rattle.rattle_search.specs use ahead, kept_all
 
+-- The hits before `at` are not better than the new one.
 abbrev pub keep : keep-given
 keep = record {
-  loop-at = λ now. now.at ≤ length now.best.old;
+  loop-at = λ now.
+      (now.at ≤ length now.best.old)
+      × (now.at + ahead now.all_first now.hit (drop now.at now.best.old)
+        ≡ ahead now.all_first now.hit now.best.old);
   loop-at-measure = λ now. length now.best - now.at;
+}
+
+-- The best of what is kept and the hits that are left are the best of them all.
+abbrev pub best_of : best_of-given
+best_of = record {
+  loop-hit = λ now.
+      (length now.best ≤ now.k)
+      × (kept_all now.all_first now.k now.best now.hit-iterator
+        ≡ kept_all now.all_first now.k [] now.candidates.now);
 }

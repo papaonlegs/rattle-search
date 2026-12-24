@@ -1,0 +1,54 @@
+-- Lists of hits with the worst first: where a new hit goes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rattle_search.specs use ahead, better, kept, kept_all, last_k, placed
+from Rattle.rattle_search.types use Hit
+from native.List use drop, drop_of_length-le, get_elem?, length, lengths, take
+from native.Numerals use add-one
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+ahead-suc : (all_first : Bool) (hit : Hit) (hits : List Hit) (at : ℕ) (it : Hit)
+    → get_elem? hits at ≡ some it
+    → better all_first it hit ≡ false
+    → ahead all_first hit (drop at hits) ≡ suc (ahead all_first hit (drop (suc at) hits))
+ahead-suc all_first hit [] at it is worse = absurd (cc only is)
+ahead-suc all_first hit (first ∷ rest) zero it is worse =
+    let same : first ≡ it = cc only is in
+    ap (λ is_better. cond is_better 0 (suc (ahead all_first hit rest)))
+      (ap (λ one. better all_first one hit) same ∙ worse)
+ahead-suc all_first hit (first ∷ rest) (suc at) it is worse = ahead-suc all_first hit rest at it is worse
+
+-- A hit that is not better than the new one is one more ahead of it.
+pub ahead-more : (all_first : Bool) (hit : Hit) (hits : List Hit) (at : ℕ) (it : Hit)
+    → get_elem? hits at ≡ some it
+    → better all_first it hit ≡ false
+    → ahead all_first hit (drop at hits) ≡ ahead all_first hit (drop (at + 1) hits) + 1
+ahead-more all_first hit hits at it is worse =
+    ahead-suc all_first hit hits at it is worse
+    ∙ ap (λ next. suc (ahead all_first hit (drop next hits))) (sym (add-one at))
+    ∙ sym (add-one (ahead all_first hit (drop (at + 1) hits)))
+
+-- The count stops at a hit that is better.
+pub ahead-stop : (all_first : Bool) (hit : Hit) (hits : List Hit) (at : ℕ) (it : Hit)
+    → get_elem? hits at ≡ some it
+    → better all_first it hit ≡ true
+    → ahead all_first hit (drop at hits) ≡ 0
+ahead-stop all_first hit [] at it is beats = absurd (cc only is)
+ahead-stop all_first hit (first ∷ rest) zero it is beats =
+    let same : first ≡ it = cc only is in
+    ap (λ is_better. cond is_better 0 (suc (ahead all_first hit rest)))
+      (ap (λ one. better all_first one hit) same ∙ beats)
+ahead-stop all_first hit (first ∷ rest) (suc at) it is beats = ahead-stop all_first hit rest at it is beats
+
+-- And at the end.
+pub ahead-end : (all_first : Bool) (hit : Hit) (hits : List Hit) (at : ℕ)
+    → length hits ≤ at
+    → ahead all_first hit (drop at hits) ≡ 0
+ahead-end all_first hit hits at past = ap (ahead all_first hit) (drop_of_length-le hits past)
+
+pub length-placed : (all_first : Bool) (hit : Hit) (hits : List Hit)
+    → length (placed all_first hit hits) ≡ length hits + 1
+length-placed all_first hit hits = omega lengths

@@ -205,7 +205,9 @@ fn is_required(query: &[Want], text: &str) -> bool {
 }
 
 /// `one` comes before `other` in a result.
-fn better(one: &Hit, other: &Hit, all_first: bool) -> bool {
+fn better(one: &Hit, other: &Hit, all_first: bool) -> bool
+    ensures { result ≡ specs.better all_first one.now other.now }
+{
     if all_first && one.all != other.all {
         return one.all;
     }
@@ -216,7 +218,11 @@ fn better(one: &Hit, other: &Hit, all_first: bool) -> bool {
 }
 
 /// Puts a hit in its place among the best `k`, which have the worst first.
-fn keep(best: &mut Vec<Hit>, hit: Hit, k: usize, all_first: bool) {
+fn keep(best: &mut Vec<Hit>, hit: Hit, k: usize, all_first: bool)
+    requires { length best.old ≤ k }
+    ensures { best.new ≡ specs.kept all_first k best.old hit }
+    ensures short { length best.new ≤ k }
+{
     let mut at = 0;
     while at < best.len() && !better(&best[at], &hit, all_first) {
         at += 1;
@@ -231,9 +237,11 @@ fn keep(best: &mut Vec<Hit>, hit: Hit, k: usize, all_first: bool) {
 }
 
 /// The best `k` of the candidates, best first.
-fn best_of(candidates: &[Hit], k: usize, all_first: bool) -> Vec<Hit> {
+fn best_of(candidates: &[Hit], k: usize, all_first: bool) -> Vec<Hit>
+    ensures { result ≡ specs.top all_first k candidates.now }
+{
     let mut best: Vec<Hit> = Vec::new();
-    for hit in candidates.iter() {
+    for hit in candidates {
         keep(&mut best, *hit, k, all_first);
     }
     best.reverse();
