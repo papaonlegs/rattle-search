@@ -44,14 +44,13 @@ Score of one term in one document, in 65536ths, with `tf` the weighted count,
           / (tf * 10^6 * L + k1 * ((1000 - b) * L + b * dl * N)))
 
 worked in `u128` with saturating operations, which cannot saturate inside the
-index's own limits. `idf = log2(2N + 2) - log2(2n + 1)` in 65536ths, as in the
-slice. A sum of scores saturates at `u64::MAX`.
+index's own limits. `idf = log2(2N + 2) - log2(2n + 1)` in 65536ths. A sum of scores saturates at `u64::MAX`.
 
 ## Theorems, as contracts on the public `search`
 
 As they came out (the README has them in full):
 
-1. Row 12: `length result <= k`; `Sorted result`; ids distinct; every hit is
+1. `length result <= k`; `Sorted result`; ids distinct; every hit is
    indexed, passes the filter, and has a posting under a query term.
 2. Nothing missed: every indexed id that passes the filter and has a posting
    under a query term has a hit in the result, or the result has `k` hits and

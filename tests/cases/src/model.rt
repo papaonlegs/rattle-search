@@ -415,7 +415,7 @@ impl Both {
     #[unconfined]
     pub fn sweep(&mut self) {
         self.index.sweep();
-        let same = self.index.terms() == self.model.terms();
+        let same = self.index.term_count() == self.model.terms();
         self.note(same, "how many terms there are after a sweep");
     }
 

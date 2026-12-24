@@ -214,7 +214,7 @@ pub fn run(docs: &str, queries: &str, expect: Option<&str>, all_first: bool) -> 
             expected.push(String::from(line.trim()));
         }
     }
-    println!("{} documents, {} terms, {} queries", index.len(), index.terms(), list.len());
+    println!("{} documents, {} terms, {} queries", index.len(), index.term_count(), list.len());
     let mut wrong: usize = 0;
     for (at, entry) in list.iter().enumerate() {
         let (k, wants) = (entry.0, &entry.1);

@@ -247,7 +247,7 @@ impl-Index-remove-returns-else-remove-clause-others known =
 pub impl-Index-remove-returns-clause-others : needs.impl-Index-remove-returns-clause-others-goal {𝓁}
 impl-Index-remove-returns-clause-others known =
     let same : known.args.self.new.slots ≡ known.borrow-remove.new =
-      elim known.if-saturating_mul-len.branch [
+      elim known.if-saturating_mul-saturating_add.branch [
         | inl way ↦ grind only (known.end-self, way.self-is, way.sweep.ensures.value.0)
         | inr way ↦ grind only (known.end-self, way.self-is)
       ] in
@@ -290,8 +290,8 @@ impl-Index-remove-invariant_of-self known = record {
       known.remove-slot.ensures.removes.1.1 known.ranges.self-invariant.inside;
 }
 
-pub impl-Index-remove-invariant_of-self-then-saturating_mul-len : needs.impl-Index-remove-invariant_of-self-then-saturating_mul-len-goal {𝓁}
-impl-Index-remove-invariant_of-self-then-saturating_mul-len known =
+pub impl-Index-remove-invariant_of-self-then-saturating_mul-saturating_add : needs.impl-Index-remove-invariant_of-self-then-saturating_mul-saturating_add-goal {𝓁}
+impl-Index-remove-invariant_of-self-then-saturating_mul-saturating_add known =
     let as_many : length known.borrow-deref_mut.new ≡ length known.args.self.old.docs =
       grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.deref_mut.range-last_length) in
     record {
@@ -321,10 +321,10 @@ impl-Index-add-invariant_of-self-2 known =
 
 pub impl-Index-remove-invariant_of-self-2 : needs.impl-Index-remove-invariant_of-self-2-goal {𝓁}
 impl-Index-remove-invariant_of-self-2 known =
-    let self = known.if-saturating_mul-len.self in
+    let self = known.if-saturating_mul-saturating_add.self in
     record {
       inside =
-        elim known.if-saturating_mul-len.branch [
+        elim known.if-saturating_mul-saturating_add.branch [
           | inl way ↦
               inside-same way.borrow-sweep.new.slots self.slots (length way.borrow-sweep.new.docs)
                 (length self.docs) (grind only way.self-is) (grind only way.self-is)

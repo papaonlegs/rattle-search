@@ -172,7 +172,7 @@ fn run(t: &mut Tally, plan: Run) {
         }
     }
     both.sweep();
-    t.check(both.is_right() && both.index.is_empty() && both.index.terms() == 0, "  and empty again after removing all");
+    t.check(both.is_right() && both.index.is_empty() && both.index.term_count() == 0, "  and empty again after removing all");
 }
 
 #[unconfined]

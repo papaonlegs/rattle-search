@@ -168,7 +168,7 @@ pub fn run(megabytes: u64) -> u8 {
     }
     let with_terms = nanos(started.elapsed());
     let after = show_memory("after building");
-    println!("index: {} documents, {} terms, about {} KiB", index.len(), index.terms(), after.saturating_sub(before));
+    println!("index: {} documents, {} terms, about {} KiB", index.len(), index.term_count(), after.saturating_sub(before));
     println!("build, with making the terms: {} us", micros(with_terms));
 
     // 1,000 queries, whose words are as common as in the notes.
@@ -254,5 +254,5 @@ pub fn run(megabytes: u64) -> u8 {
         }
     }
     println!("build, only add: {} us", micros(nanos(started.elapsed())));
-    if second.len() == index.len() && second.terms() == index.terms() && differ == 0 && refused == 0 { 0 } else { 1 }
+    if second.len() == index.len() && second.term_count() == index.term_count() && differ == 0 && refused == 0 { 0 } else { 1 }
 }

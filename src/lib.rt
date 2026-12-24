@@ -290,9 +290,22 @@ impl Index {
         self.slots.contains_key(&id)
     }
 
-    /// How many different terms it has postings for.
-    pub fn terms(&self) -> usize {
+    /// How many different terms it has postings for. Until the next sweep
+    /// that counts the terms that only removed documents have.
+    pub fn term_count(&self) -> usize {
         self.terms.len()
+    }
+
+    /// The terms that at least one document in the index has, in the order of
+    /// their bytes.
+    pub fn vocabulary(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for (text, list) in self.terms.iter() {
+            if self.having(list.as_slice()) > 0 {
+                out.push(text.as_str());
+            }
+        }
+        out
     }
 
     /// Every term names one of the index's fields.
@@ -405,7 +418,7 @@ impl Index {
         }
         self.total = self.total.saturating_sub(length as u64);
         self.dead.push(slot);
-        if self.dead.len().saturating_mul(4) >= self.docs.len() {
+        if self.dead.len().saturating_mul(4) >= self.dead.len().saturating_add(self.slots.len()) {
             self.sweep();
         }
         true
@@ -644,6 +657,8 @@ impl Index {
 
 /// How much a term that `having` of `documents` documents have should count:
 /// `log2(1 + (documents - having + 0.5) / (having + 0.5))`, in 65536ths.
+///
+/// It is public for the tests. A later version may round it differently.
 pub fn rarity(documents: u64, having: u64) -> u64 {
     let above = documents.saturating_mul(2).saturating_add(2);
     let below = having.saturating_mul(2).saturating_add(1);
@@ -652,6 +667,8 @@ pub fn rarity(documents: u64, having: u64) -> u64 {
 
 /// The base-2 logarithm of `n`, in 65536ths, rounded down. 0 counts as 1, and
 /// anything past 32 bits as the largest number of 32 bits.
+///
+/// It is public for the tests. A later version may round it differently.
 pub fn log2(n: u64) -> u64 {
     let mut m = if n == 0 {
         1

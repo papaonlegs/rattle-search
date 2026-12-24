@@ -260,7 +260,7 @@ fn odd(t: &mut Tally) {
     it.explain(&parse_wants("x"), 1);
     it.remove(1);
     it.sweep();
-    t.check(it.is_right() && it.index.is_empty() && it.index.terms() == 0, "an empty index");
+    t.check(it.is_right() && it.index.is_empty() && it.index.term_count() == 0, "an empty index");
 
     it.add(1, Vec::new());
     it.add(2, terms("0: 0:x 0:"));
@@ -348,7 +348,7 @@ fn odd(t: &mut Tally) {
         it.explain(&parse_wants("ghost ?x"), id as u64);
     }
     it.sweep();
-    t.check(it.is_right() && it.index.terms() == 2, "but make the document longer, as in the model");
+    t.check(it.is_right() && it.index.term_count() == 2, "but make the document longer, as in the model");
 
     let mut it = both("4294967295/4294967295 1/1");
     for id in 1..6 {
@@ -376,14 +376,14 @@ fn refusals(t: &mut Tally) {
     it.add(2, terms("0:a"));
     let query = parse_wants("?a ?b ?c");
     let before = found(&it, "?a ?b ?c", ALL, true);
-    let count = it.index.terms();
+    let count = it.index.term_count();
     t.check(it.index.add(3, terms("0:c 1:c 2:c")) == Err(Refused::NoField), "a field past the last");
     t.check(it.index.add(3, terms("255:c")) == Err(Refused::NoField), "field 255");
     t.check(it.index.add(1, terms("0:c")) == Err(Refused::Present), "an id that is there");
     t.check(it.index.replace(1, terms("0:c 2:c")) == Err(Refused::NoField), "replace with a field past the last");
     t.check(it.index.replace(7, terms("0:c 2:c")) == Err(Refused::NoField), "and of an id that isn't there");
     t.check(!it.index.remove(3) && !it.index.remove(TOP), "remove of ids that aren't there");
-    let same = found(&it, "?a ?b ?c", ALL, true) == before && it.index.terms() == count && it.index.len() == 2 && !it.index.contains(3);
+    let same = found(&it, "?a ?b ?c", ALL, true) == before && it.index.term_count() == count && it.index.len() == 2 && !it.index.contains(3);
     t.check(same, "after all that the index is as it was");
     it.ask(&query);
     it.explain(&query, 1);
@@ -440,7 +440,8 @@ fn removal(t: &mut Tally) {
     it.remove(100);
     let anew = it.anew();
     let query = parse_wants("a ?gone");
-    t.check(it.index.terms() == 3 && anew.terms() == 2, "one removal of 41 leaves its postings for later");
+    t.check(it.index.term_count() == 3 && anew.term_count() == 2, "one removal of 41 leaves its postings for later");
+    t.check(it.index.vocabulary() == vec!["a", "b"], "but the vocabulary has only what live documents have, in order");
     let after = found(&it, "a ?gone", ALL, true);
     t.check(after == anew.search(query.as_slice(), ALL, &Everything, true) && after != before, "searches don't see them");
     t.check(it.index.explain(parse_wants("a").as_slice(), 4) == anew.explain(parse_wants("a").as_slice(), 4), "nor does explain");
@@ -451,10 +452,10 @@ fn removal(t: &mut Tally) {
     for id in 0..9 {
         it.remove(id as u64);
     }
-    t.check(it.index.terms() == 3, "9 more, and it is not yet a quarter");
+    t.check(it.index.term_count() == 3, "9 more, and it is not yet a quarter");
     it.remove(9);
-    t.check(it.index.terms() == 2, "with 11 of 41 slots dead they are swept out");
-    it.is_right();
+    t.check(it.index.term_count() == 2, "with 11 of 41 slots dead they are swept out");
+    t.check(it.is_right(), "and all of that is as in the model");
     it.add(100, terms("0:b"));
     it.ask(&query);
     it.ask(&parse_wants("b ?a"));
@@ -500,7 +501,7 @@ fn reader(t: &mut Tally) {
     let right = match load(good) {
         Ok(index) => {
             let hits = index.search(parse_wants("a:b").as_slice(), ALL, &Everything, true);
-            index.len() == 3 && index.terms() == 3 && are(&hits, &[5])
+            index.len() == 3 && index.term_count() == 3 && are(&hits, &[5])
         }
         Err(_) => false,
     };

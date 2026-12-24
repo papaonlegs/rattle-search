@@ -1,8 +1,7 @@
 #!/bin/sh
 # Plants bugs in src/lib.rt, one at a time, and checks that the tests or the
 # build's proofs notice each. The source is put back at the end. Takes about
-# half a minute a bug. Run it on a build box, in one job:
-#     burst run -- sh tests/plant.sh
+# half a minute a bug.
 set -eu
 cd "$(dirname "$0")/.."
 cp src/lib.rt /tmp/plant-lib.rt.$$
