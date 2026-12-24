@@ -8,7 +8,7 @@ It does not split text. You give it terms, as strings, and it never looks
 inside one. It has no dependency but Rattle's `std`, and it does no IO.
 
 > **Status: experimental.** The library is proved total, and `search` carries
-> five proved statements about its result. That the scores are BM25 is tested,
+> five proved statements about its result, one of them that nothing is missed. That the scores are BM25 is tested,
 > not proved. Nobody outside has reviewed it.
 
 ## Use
@@ -115,6 +115,13 @@ with `L` the lengths of the live documents together (1 if that is 0).
 Each of these is a saturating operation or a test in the code, not an
 assumption: nothing overflows and nothing panics on any input.
 
+A few tests in the code are never true, and are there so that no proof has to
+rule them out: a posting whose slot is past the table of documents scores 0 and
+marks nothing, an entry of the table whose slot is past the tally gives no hit
+(the invariant below rules this one out), `remove` of a document whose slot has
+no entry changes no length, and `add` whose new slot has no entry gives
+`Refused::Full` after its postings went in.
+
 `search` keeps its best `k` in a sorted list, so it costs the matching
 documents times `k` at worst. That is meant for a `k` in the tens.
 
@@ -145,12 +152,15 @@ in `src/lib.rt`. What they speak of is defined in `specs/Lib.antt`, which is
 | `sorted` | No hit is better than one before it, by the order above. | That a score is BM25: the order is by whatever score the hit carries. |
 | `distinct` | No two hits have one id. | |
 | `found` | Every hit's id is indexed (`contains` would say so), the filter keeps it, and a term of the query has a posting for its document. | That the posting was put there by `add` for that document: no invariant ties the posting lists to the calls that built them. A helping term counts as a term of the query. |
-| `none_missed` | For every indexed id that the filter keeps and for whose document a term of the query has a posting, a hit with that id is in the result, or the result has `k` hits and that hit is better than none of them. | It asks that the document's slot is below the number of slots. `add` only gives such slots, but that is not proved. It says nothing of the hit's score. |
+| `none_missed` | For every indexed id that the filter keeps and for whose document a term of the query has a posting, a hit with that id is in the result, or the result has `k` hits and that hit is better than none of them. | Which score the hit has. |
 
 `found` returns nothing wrong; `none_missed` is why returning nothing would not
 pass.
 
-**Three about the table of documents:**
+**Four about the table of documents:**
+
+- An invariant of `Index`, kept by every function: each indexed document's
+  slot is one of the slots. `none_missed` needs it.
 
 - `contains(id)` is the look-up of `id` in that table (`specs.indexed`).
 - `add`: if it returns `Ok`, the id is indexed.
@@ -170,7 +180,7 @@ How the proofs go: each loop mirrors a small function of lists in
 `specs/Lib.antt` (`kept`, `marked`, `gathered`), a loop invariant in
 `proofs/Invariants.antt` says so, and the statements are then facts about those
 functions, proved by induction in `proofs/Order.antt`, `Top.antt`, `Found.antt`
-and `Missed.antt`. About 1,400 lines of proof for 680 of code.
+`Missed.antt` and `Inside.antt`. About 1,600 lines of proof for 680 of code.
 
 ## What is tested
 
@@ -188,7 +198,10 @@ and `Missed.antt`. About 1,400 lines of proof for 680 of code.
   documents.
 
 `sh tests/plant.sh` puts 22 bugs into `src/lib.rt` one at a time and checks
-that each is noticed, by the proofs or by the tests. All 22 are.
+that each is noticed. All 22 are: five stop the build, because a contract no
+longer holds (a hit too few, the filter ignored, ties the other way round,
+`all_first` ignored, `>` for `>=` in "has every required term"), and the tests
+catch the other 17. Before the contracts were written the tests caught all 22.
 
 The program also reads documents, queries and expected ids from files, for a
 comparison with another engine: see `tests/README.md`.
@@ -210,6 +223,8 @@ a DigitalOcean `s-4vcpu-8gb` droplet (shared vCPUs, 8 GB), `cases --bench N`:
 | 1 MiB | 1,317 | 196 k | 0.08 s | 0.05 / 0.13 / 0.19 ms | 5.3 MiB |
 | 4 MiB | 5,257 | 781 k | 0.30 s | 0.20 / 0.50 / 0.81 ms | 9.2 MiB |
 | 8 MiB | 10,490 | 1.56 M | 0.69 s | 0.43 / 1.02 / 1.99 ms | 12.2 MiB |
+
+A second run of the 8 MiB gave 0.53 / 1.22 / 2.28 ms: the machine is shared.
 
 The index is what the process grew by while building it. A posting is four
 bytes: 24 bits of slot and 8 of count. Removing 1,000 documents of the 8 MiB
