@@ -1,13 +1,18 @@
 -- Lists of hits with the worst first: where a new hit goes.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.rattle_search.specs use ahead, better, kept, kept_all, last_k, placed
+from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies
+from Rattle.rattle_search.specs use
+    Distinct, Each, Rising, ahead, better, kept, kept_all, last_k, placed, put
 from Rattle.rattle_search.types use Hit
+from native.Bool use
+    eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use drop, drop_of_length-le, get_elem?, length, lengths, take
 from native.Numerals use add-one
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
+
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 ahead-suc : (all_first : Bool) (hit : Hit) (hits : List Hit) (at : ℕ) (it : Hit)
@@ -52,3 +57,84 @@ ahead-end all_first hit hits at past = ap (ahead all_first hit) (drop_of_length-
 pub length-placed : (all_first : Bool) (hit : Hit) (hits : List Hit)
     → length (placed all_first hit hits) ≡ length hits + 1
 length-placed all_first hit hits = omega lengths
+
+-- ---- The order
+
+pub better-asym : (all_first : Bool) (one other : Hit)
+    → better all_first one other ≡ true
+    → better all_first other one ≡ false
+better-asym all_first one other = grind (ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff)
+
+pub better-trans : (all_first : Bool) (one two three : Hit)
+    → better all_first one two ≡ true
+    → better all_first two three ≡ true
+    → better all_first one three ≡ true
+better-trans all_first one two three = grind (ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff)
+
+-- What is not better than a hit is not better than one that is better than that.
+pub better-pass : (all_first : Bool) (first hit other : Hit)
+    → better all_first first hit ≡ true
+    → better all_first first other ≡ false
+    → better all_first hit other ≡ false
+better-pass all_first first hit other = grind (ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff)
+
+-- ---- Putting a hit in its place
+
+placed-step : (test : Bool) (first hit : Hit) (rest : List Hit) (n : ℕ) (target : List Hit)
+    → take n rest ++ hit ∷ drop n rest ≡ target
+    → take (cond test 0 (suc n)) (first ∷ rest) ++ hit ∷ drop (cond test 0 (suc n)) (first ∷ rest)
+      ≡ cond test (hit ∷ first ∷ rest) (first ∷ target)
+placed-step true first hit rest n target same = refl
+placed-step false first hit rest n target same = ap (λ list. first ∷ list) same
+
+pub placed-put : (all_first : Bool) (hit : Hit) (hits : List Hit)
+    → placed all_first hit hits ≡ put all_first hit hits
+placed-put all_first hit [] = refl
+placed-put all_first hit (first ∷ rest) =
+    placed-step (better all_first first hit) first hit rest (ahead all_first hit rest)
+      (put all_first hit rest) (placed-put all_first hit rest)
+
+pub each-put : (P : Hit → Type 0) (all_first : Bool) (hit : Hit) (hits : List Hit)
+    → P hit
+    → Each P hits
+    → Each P (put all_first hit hits)
+each-put P all_first hit [] here _ = (here, tt)
+each-put P all_first hit (first ∷ rest) here (head, others) =
+    cond-cases (λ list. Each P list) (better all_first first hit) (hit ∷ first ∷ rest)
+      (first ∷ put all_first hit rest)
+      (λ _. (here, (head, others)))
+      (λ _. (head, each-put P all_first hit rest here others))
+
+pub rising-put : (all_first : Bool) (hit : Hit) (hits : List Hit)
+    → Rising all_first hits
+    → Rising all_first (put all_first hit hits)
+rising-put all_first hit [] _ = (tt, tt)
+rising-put all_first hit (first ∷ rest) (head, others) =
+    cond-cases (λ list. Rising all_first list) (better all_first first hit) (hit ∷ first ∷ rest)
+      (first ∷ put all_first hit rest)
+      (λ beats.
+        ((better-asym all_first first hit beats,
+          each-implies (λ other. better all_first first other ≡ false)
+            (λ other. better all_first hit other ≡ false)
+            (λ other worse. better-pass all_first first hit other beats worse) rest head),
+         (head, others)))
+      (λ worse.
+        (each-put (λ other. better all_first first other ≡ false) all_first hit rest worse head,
+         rising-put all_first hit rest others))
+
+pub distinct-put : (all_first : Bool) (hit : Hit) (hits : List Hit)
+    → Each (λ other. ¬ (other.id ≡ hit.id)) hits
+    → Distinct hits
+    → Distinct (put all_first hit hits)
+distinct-put all_first hit [] _ _ = (tt, tt)
+distinct-put all_first hit (first ∷ rest) (apart, aparts) (head, others) =
+    cond-cases (λ list. Distinct list) (better all_first first hit) (hit ∷ first ∷ rest)
+      (first ∷ put all_first hit rest)
+      (λ _.
+        (((λ same. apart (sym same)),
+          each-implies (λ other. ¬ (other.id ≡ hit.id)) (λ other. ¬ (hit.id ≡ other.id))
+            (λ other differs same. differs (sym same)) rest aparts),
+         (head, others)))
+      (λ _.
+        (each-put (λ other. ¬ (first.id ≡ other.id)) all_first hit rest apart head,
+         distinct-put all_first hit rest aparts others))

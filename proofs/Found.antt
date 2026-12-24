@@ -1,0 +1,250 @@
+-- What a search finds: the slots that the query's postings name, and the hits made of them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Less, nat_cmp
+from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies
+from Rattle.rattle_search.specs use
+    At, Climbing, Each, Found, Holds, Names, Pairs, blank, blanks, found, gathered, hits, marked,
+    marked_all, postings, slot_of
+from Rattle.rattle_search.types use Cell, Hit, Want
+use Rattle.std.specs.Collections.BTree as BTree
+from native.Bool use leb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_elem?, length, map-set, set
+from native.Numerals use add-one
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Slots that are found
+
+hits-push : (cells : List Cell) → hits (cells ++ [ blank ]) ≡ hits cells ++ [ false ]
+hits-push [] = refl
+hits-push (cell ∷ rest) = ap (λ list. cell.hit ∷ list) (hits-push rest)
+
+blanks-push : (n : ℕ) → blanks n ++ [ false ] ≡ blanks (suc n)
+blanks-push zero = refl
+blanks-push (suc n) = ap (λ list. false ∷ list) (blanks-push n)
+
+length-push : (cells : List Cell) → length (cells ++ [ blank ]) ≡ suc (length cells)
+length-push [] = refl
+length-push (cell ∷ rest) = ap suc (length-push rest)
+
+-- One more slot that is not found.
+pub blanks-more : (cells : List Cell)
+    → hits cells ≡ blanks (length cells)
+    → hits (cells ++ [ blank ]) ≡ blanks (length (cells ++ [ blank ]))
+blanks-more cells same =
+    hits-push cells
+    ∙ ap (λ list. list ++ [ false ]) same
+    ∙ blanks-push (length cells)
+    ∙ ap blanks (sym (length-push cells))
+
+blanks-none : (n slot : ℕ) → get_elem? (blanks n) slot ≡ some true → ⊥
+blanks-none zero slot is = absurd (cc only is)
+blanks-none (suc n) zero is = absurd (cc only is)
+blanks-none (suc n) (suc slot) is = blanks-none n slot is
+
+set-get : (seen : List Bool) (at slot : ℕ)
+    → get_elem? (set seen at true) slot ≡ some true
+    → (get_elem? seen slot ≡ some true) ⊎ (at ≡ slot)
+set-get [] at slot is = inl is
+set-get (first ∷ rest) zero zero _ = inr refl
+set-get (first ∷ rest) zero (suc slot) is = inl is
+set-get (first ∷ rest) (suc at) zero is = inl is
+set-get (first ∷ rest) (suc at) (suc slot) is =
+    elim (set-get rest at slot is) [
+      | inl before ↦ inl before
+      | inr same ↦ inr (ap suc same)
+    ]
+
+-- A slot that is found was found before, or one of the postings names it.
+pub marked-names : (seen : List Bool) (list : List ℕ) (slot : ℕ)
+    → get_elem? (marked seen list) slot ≡ some true
+    → (get_elem? seen slot ≡ some true) ⊎ Names list slot
+marked-names seen [] slot is = inl is
+marked-names seen (posting ∷ rest) slot is =
+    elim (marked-names (set seen (slot_of posting) true) rest slot is) [
+      | inl before ↦
+          elim (set-get seen (slot_of posting) slot before) [
+            | inl earlier ↦ inl earlier
+            | inr same ↦ inr (inl same)
+          ]
+      | inr named ↦ inr (inr named)
+    ]
+
+pub marked_all-holds : (terms : List (List ℕ × List ℕ)) (seen : List Bool) (query : List Want) (slot : ℕ)
+    → get_elem? (marked_all terms seen query) slot ≡ some true
+    → (get_elem? seen slot ≡ some true) ⊎ Holds terms query slot
+marked_all-holds terms seen [] slot is = inl is
+marked_all-holds terms seen (want ∷ rest) slot is =
+    elim (marked_all-holds terms (marked seen (postings terms want.text)) rest slot is) [
+      | inl before ↦
+          elim (marked-names seen (postings terms want.text) slot before) [
+            | inl earlier ↦ inl earlier
+            | inr named ↦ inr (inl named)
+          ]
+      | inr held ↦ inr (inr held)
+    ]
+
+-- In a search that starts with no slot found, a slot that is found holds a term of the query.
+pub found-holds : (terms : List (List ℕ × List ℕ)) (n : ℕ) (query : List Want) (slot : ℕ)
+    → get_elem? (marked_all terms (blanks n) query) slot ≡ some true
+    → Holds terms query slot
+found-holds terms n query slot is =
+    elim (marked_all-holds terms (blanks n) query slot is) [
+      | inl before ↦ absurd (blanks-none n slot before)
+      | inr held ↦ held
+    ]
+
+-- ---- Hits
+
+and-true : (one other : Bool) → (one && other) ≡ true → (one ≡ true) × (other ≡ true)
+and-true true true _ = (refl, refl)
+and-true true false never = absurd (cc only never)
+and-true false other never = absurd (cc only never)
+
+hits-get : (cells : List Cell) (slot : ℕ) (cell : Cell)
+    → get_elem? cells slot ≡ some cell
+    → cell.hit ≡ true
+    → get_elem? (hits cells) slot ≡ some true
+hits-get [] slot cell is _ = absurd (cc only is)
+hits-get (first ∷ rest) zero cell is hit =
+    let same : first ≡ cell = cc only is in
+    ap some (ap (λ (it : Cell). it.hit) same ∙ hit)
+hits-get (first ∷ rest) (suc slot) cell is hit = hits-get rest slot cell is hit
+
+found-each : (P : Hit → Type 0) (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (rest : List Hit)
+    → ((it : Cell)
+      → cell ≡ some it
+      → it.hit ≡ true
+      → keeps id ≡ true
+      → P (record { id = id; score = it.score; all = leb needed it.found }))
+    → Each P rest
+    → Each P (found keeps needed id cell rest)
+found-each P keeps needed id none rest _ all = all
+found-each P keeps needed id (some it) rest here all =
+    cond-cases (λ list. Each P list) (it.hit && keeps id)
+      (record { id = id; score = it.score; all = leb needed it.found } ∷ rest) rest
+      (λ both. (here it refl (and-true it.hit (keeps id) both).0 (and-true it.hit (keeps id) both).1, all))
+      (λ _. all)
+
+found-climbing : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (rest : List Hit)
+    → Each (λ (other : Hit). id < other.id) rest
+    → Climbing rest
+    → Climbing (found keeps needed id cell rest)
+found-climbing keeps needed id none rest _ climbing = climbing
+found-climbing keeps needed id (some it) rest above climbing =
+    cond-cases (λ list. Climbing list) (it.hit && keeps id)
+      (record { id = id; score = it.score; all = leb needed it.found } ∷ rest) rest
+      (λ _. (above, climbing))
+      (λ _. climbing)
+
+-- What a hit of the gathered ones is, before the query's terms are looked at.
+abbrev pub Seen : (keeps : ℕ → Bool) (cells : List Cell) (slots : List (ℕ × ℕ)) → Hit → Type 0
+Seen keeps cells slots hit =
+    (slot : ℕ) × At slots hit.id slot × (get_elem? (hits cells) slot ≡ some true) × (keeps hit.id ≡ true)
+
+pub gathered-seen : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) (slots : List (ℕ × ℕ))
+    → Each (Seen keeps cells slots) (gathered keeps needed cells slots)
+gathered-seen keeps needed cells [] = tt
+gathered-seen keeps needed cells (entry ∷ rest) =
+    found-each (Seen keeps cells (entry ∷ rest)) keeps needed entry.0 (get_elem? cells entry.1)
+      (gathered keeps needed cells rest)
+      (λ it is hit kept. (entry.1, inl (refl, refl), hits-get cells entry.1 it is hit, kept))
+      (each-implies (Seen keeps cells rest) (Seen keeps cells (entry ∷ rest))
+        (λ hit seen. (seen.0, inr seen.1, seen.2, seen.3)) (gathered keeps needed cells rest)
+        (gathered-seen keeps needed cells rest))
+
+-- Ids above a bound give hits with ids above it.
+gathered-above : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) (bound : ℕ) (slots : List (ℕ × ℕ))
+    → Each (λ (entry : ℕ × ℕ). bound < entry.0) slots
+    → Each (λ (hit : Hit). bound < hit.id) (gathered keeps needed cells slots)
+gathered-above keeps needed cells bound [] _ = tt
+gathered-above keeps needed cells bound (entry ∷ rest) (here, there) =
+    found-each (λ (hit : Hit). bound < hit.id) keeps needed entry.0 (get_elem? cells entry.1)
+      (gathered keeps needed cells rest) (λ _ _ _ _. here)
+      (gathered-above keeps needed cells bound rest there)
+
+nat-less : (one other : ℕ) → nat_cmp one other ≡ Less → one < other
+nat-less one other = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+less-each : (id : ℕ) (rest : List (ℕ × ℕ))
+    → BTree.Each (λ (it : ℕ × ℕ). nat_cmp id it.0 ≡ Less) rest
+    → Each (λ (it : ℕ × ℕ). id < it.0) rest
+less-each id [] _ = tt
+less-each id (first ∷ rest) (here, there) = (nat-less id first.0 here, less-each id rest there)
+
+-- A map's entries are in the order of their keys, so the hits are in the order of their ids.
+pub gathered-climbing : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) (slots : List (ℕ × ℕ))
+    → BTree.Ascends nat_cmp slots
+    → Climbing (gathered keeps needed cells slots)
+gathered-climbing keeps needed cells [] _ = tt
+gathered-climbing keeps needed cells (entry ∷ rest) (first, others) =
+    found-climbing keeps needed entry.0 (get_elem? cells entry.1) (gathered keeps needed cells rest)
+      (gathered-above keeps needed cells entry.0 rest (less-each entry.0 rest first))
+      (gathered-climbing keeps needed cells rest others)
+
+-- ---- One more entry
+
+found-after-step : (test : Bool) (hit : Hit) (rest : List Hit)
+    → cond test (hit ∷ rest) rest ≡ cond test (hit ∷ []) [] ++ rest
+found-after-step true hit rest = refl
+found-after-step false hit rest = refl
+
+-- Its hit, if it has one, goes before those of the later entries.
+pub found-after : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (rest : List Hit)
+    → found keeps needed id cell rest ≡ found keeps needed id cell [] ++ rest
+found-after keeps needed id none rest = refl
+found-after keeps needed id (some it) rest =
+    found-after-step (it.hit && keeps id)
+      (record { id = id; score = it.score; all = leb needed it.found }) rest
+
+pub found-yes : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (it : Cell)
+    → cell ≡ some it
+    → it.hit ≡ true
+    → keeps id ≡ true
+    → found keeps needed id cell [] ≡ [ record { id = id; score = it.score; all = leb needed it.found } ]
+found-yes keeps needed id cell it is hit kept =
+    ap (λ other. found keeps needed id other []) is
+    ∙ ap (λ test. cond test [ record { id = id; score = it.score; all = leb needed it.found } ] [])
+        (ap (λ test. test && keeps id) hit ∙ kept)
+
+and-false : (one : Bool) → (one && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+pub found-no : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell) (it : Cell)
+    → cell ≡ some it
+    → (it.hit ≡ false) ⊎ (keeps id ≡ false)
+    → found keeps needed id cell [] ≡ []
+found-no keeps needed id cell it is neither =
+    ap (λ other. found keeps needed id other []) is
+    ∙ ap (λ test. cond test [ record { id = id; score = it.score; all = leb needed it.found } ] [])
+        (elim neither [
+          | inl no_hit ↦ ap (λ test. test && keeps id) no_hit
+          | inr dropped ↦ ap (λ test. it.hit && test) dropped ∙ and-false it.hit
+        ])
+
+pub found-none : (keeps : ℕ → Bool) (needed id : ℕ) (cell : Option Cell)
+    → cell ≡ none
+    → found keeps needed id cell [] ≡ []
+found-none keeps needed id cell is = ap (λ other. found keeps needed id other []) is
+
+pub get-past : (cells : List Cell) (slot : ℕ) → length cells ≤ slot → get_elem? cells slot ≡ none
+get-past [] slot _ = refl
+get-past (first ∷ rest) zero short = absurd omega
+get-past (first ∷ rest) (suc slot) short = get-past rest slot omega
+
+pub length-zero : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+length-zero [] _ = refl
+length-zero (first ∷ rest) never = absurd omega
+
+-- A cell that is written as found marks its slot.
+pub hits-set : (cells new : List Cell) (slot : ℕ) (cell : Cell)
+    → new ≡ set cells slot cell
+    → cell.hit ≡ true
+    → hits new ≡ set (hits cells) slot true
+hits-set cells new slot cell is hit =
+    ap hits is ∙ map-set (λ (it : Cell). it.hit) cells slot cell ∙ ap (λ flag. set (hits cells) slot flag) hit

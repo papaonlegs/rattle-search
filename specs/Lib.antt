@@ -1,11 +1,28 @@
 -- What the contracts of rattle_search speak of. Read this file to know what they promise.
 
-from Prim.Native.Nat use suc, ℕ, ◌-◌
-from Rattle.rattle_search.types use Hit
-from native.Bool use eqb, ltb
-from native.List use drop, length, take
-from std.Bool use Bool, cond, not, ◌&&◌
-from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.rattle_search.types use Cell, Hit, Want
+from Rattle.std.specs.Collections.BTree use lookup
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, reverse, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Lists
+
+-- Every element has the property.
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each _ [] = Unit {0}
+Each P (x ∷ rest) = P x × Each P rest
+
+-- Every element stands in the relation to every later one.
+abbrev pub Pairs : {A : Type 0} → (A → A → Type 0) → List A → Type 0
+Pairs _ [] = Unit {0}
+Pairs R (x ∷ rest) = Each (R x) rest × Pairs R rest
 
 -- ---- The order of results
 
@@ -16,7 +33,30 @@ better all_first one other =
     cond (all_first && not (cond one.all other.all (not other.all))) one.all
       (cond (eqb one.score other.score) (ltb one.id other.id) (ltb other.score one.score))
 
+-- No result is better than one before it.
+abbrev pub Sorted : (all_first : Bool) → List Hit → Type 0
+Sorted all_first = Pairs (λ (one other : Hit). better all_first other one ≡ false)
+
+-- The same with the worst first: no hit is better than one after it.
+abbrev pub Rising : (all_first : Bool) → List Hit → Type 0
+Rising all_first = Pairs (λ (one other : Hit). better all_first one other ≡ false)
+
+-- No two results have one id.
+abbrev pub Distinct : List Hit → Type 0
+Distinct = Pairs (λ (one other : Hit). ¬ (one.id ≡ other.id))
+
+-- The ids rise.
+abbrev pub Climbing : List Hit → Type 0
+Climbing = Pairs (λ (one other : Hit). one.id < other.id)
+
 -- ---- Keeping the best k, with the worst first
+
+-- `hit` put before the first hit that is better than it.
+abbrev pub put : (all_first : Bool) (hit : Hit) → List Hit → List Hit
+put all_first hit [] = hit ∷ []
+put all_first hit (first ∷ rest) =
+    cond (better all_first first hit) (hit ∷ first ∷ rest) (first ∷ put all_first hit rest)
+
 
 -- How many hits at the front are not better than `hit`.
 abbrev pub ahead : (all_first : Bool) (hit : Hit) → List Hit → ℕ
@@ -44,3 +84,78 @@ kept_all all_first k best (hit ∷ rest) = kept_all all_first k (kept all_first 
 -- The best `k` of some hits, best first.
 abbrev pub top : (all_first : Bool) (k : ℕ) → List Hit → List Hit
 top all_first k hits = reverse (kept_all all_first k [] hits)
+
+-- ---- What a search finds
+
+-- The slot that a posting names.
+abbrev pub slot_of : ℕ → ℕ
+slot_of posting = posting / 256
+
+-- A slot that no term has found.
+abbrev pub blank : Cell
+blank = record { score = 0; found = 0; hit = false }
+
+-- For each slot, whether a term of the query has a posting for it.
+abbrev pub hits : List Cell → List Bool
+hits cells = map (λ (cell : Cell). cell.hit) cells
+
+-- So many slots, none of them found.
+abbrev pub blanks : ℕ → List Bool
+blanks zero = []
+blanks (suc n) = false ∷ blanks n
+
+-- The slots that some postings name, added to those that were found before.
+abbrev pub marked : (seen : List Bool) → List ℕ → List Bool
+marked seen [] = seen
+marked seen (posting ∷ rest) = marked (set seen (slot_of posting) true) rest
+
+abbrev pub or_none : Option (List ℕ) → List ℕ
+or_none none = []
+or_none (some list) = list
+
+-- The postings of a term: a term is its bytes, and the index keeps a list of postings for each.
+abbrev pub postings : (terms : List (List ℕ × List ℕ)) (text : List ℕ) → List ℕ
+postings terms text = or_none (lookup (λ (key : List ℕ). text_cmp text key) terms)
+
+-- The slots that the terms of a query have postings for.
+abbrev pub marked_all : (terms : List (List ℕ × List ℕ)) (seen : List Bool) → List Want → List Bool
+marked_all terms seen [] = seen
+marked_all terms seen (want ∷ rest) = marked_all terms (marked seen (postings terms want.text)) rest
+
+-- One hit for an entry of the table of documents, if its slot was found and the filter keeps its id.
+abbrev pub found : (keeps : ℕ → Bool) (needed id : ℕ) → Option Cell → List Hit → List Hit
+found keeps needed id none rest = rest
+found keeps needed id (some cell) rest =
+    cond (cell.hit && keeps id)
+      (record { id = id; score = cell.score; all = leb needed cell.found } ∷ rest) rest
+
+-- The table of documents has an entry for each id that is indexed: the id and its slot.
+abbrev pub gathered : (keeps : ℕ → Bool) (needed : ℕ) (cells : List Cell) → List (ℕ × ℕ) → List Hit
+gathered keeps needed cells [] = []
+gathered keeps needed cells (entry ∷ rest) =
+    found keeps needed entry.0 (get_elem? cells entry.1) (gathered keeps needed cells rest)
+
+-- ---- What a result is
+
+-- The table of documents has this id, at this slot.
+abbrev pub At : (slots : List (ℕ × ℕ)) (id slot : ℕ) → Type 0
+At [] _ _ = ⊥
+At (entry ∷ rest) id slot = ((entry.0 ≡ id) × (entry.1 ≡ slot)) ⊎ At rest id slot
+
+-- A list of postings has one for this slot.
+abbrev pub Names : List ℕ → ℕ → Type 0
+Names [] _ = ⊥
+Names (posting ∷ rest) slot = (slot_of posting ≡ slot) ⊎ Names rest slot
+
+-- A term of the query has a posting for this slot.
+abbrev pub Holds : (terms : List (List ℕ × List ℕ)) → List Want → ℕ → Type 0
+Holds _ [] _ = ⊥
+Holds terms (want ∷ rest) slot = Names (postings terms want.text) slot ⊎ Holds terms rest slot
+
+-- The hit's id is indexed, a term of the query has a posting for its document, and the filter keeps it.
+abbrev pub Found :
+    (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ)) (query : List Want)
+    → Hit
+    → Type 0
+Found keeps slots terms query hit =
+    (slot : ℕ) × At slots hit.id slot × Holds terms query slot × (keeps hit.id ≡ true)

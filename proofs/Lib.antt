@@ -1,5 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+mod Lists
 mod Order
+mod Top
+mod Found
+mod Search
 pub mod Goals
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

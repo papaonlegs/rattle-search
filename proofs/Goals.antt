@@ -5,11 +5,18 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.rattle_search.crate.needs as needs
 from Rattle.rattle_search.crate.proofs.Order use ahead-end, ahead-more, ahead-stop, length-placed
-from Rattle.rattle_search.specs use ahead, better, kept, kept_all, last_k, placed
-from Rattle.rattle_search.types use Hit
-from native.List use drop, get_elem?, length, lengths, take
+from Rattle.rattle_search.crate.proofs.Found use
+    blanks-more, found-after, found-no, found-none, found-yes, gathered-climbing, get-past, hits-set,
+    length-zero
+from Rattle.rattle_search.crate.proofs.Search use search-facts
+from Rattle.rattle_search.specs use
+    Climbing, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked, marked_all,
+    placed, slot_of, top
+from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
+from Rattle.rattle_search.types use Cell, Hit
+from native.List use drop, get_elem?, length, length-map, lengths, set, set_of_length-le, take
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -64,3 +71,153 @@ keep-returns known =
             omega only (ap length put, known.len-2.ensures.value, way.if-len-k-2.is) in
           way.end-best ∙ put ∙ ap (λ n. drop n (placed all_first hit old)) (sym zero)
     ]
+
+-- ---- What a search finds
+
+pub impl-Index-mark-loop-posting-preserved : needs.impl-Index-mark-loop-posting-preserved-goal {𝓁}
+impl-Index-mark-loop-posting-preserved known =
+    let step : known.loop-posting.posting-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let cells = known.loop-posting.cells in
+    let at = known.slot_of-slot.result in
+    let seen : hits known.if-slot-len.cells ≡ set (hits cells) at true =
+      elim known.if-slot-len.branch [
+        | inl way ↦
+            hits-set cells known.if-slot-len.cells at
+              (record { score = way.saturating_add.result; found = way.if-required.found; hit = true })
+              (grind only (way.cells-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after,
+                way.end-value))
+              refl
+        | inr way ↦
+            ap hits way.cells-is
+            ∙ sym (set_of_length-le (hits cells) at true
+              (omega only (way.if-slot-len.is, known.len.ensures.value,
+                length-map cells (λ (it : Cell). it.hit))))
+      ] in
+    ap (λ flags. marked flags known.borrow-next.new)
+      (seen ∙ ap (λ slot. set (hits cells) slot true) known.slot_of-slot.ensures.value)
+    ∙ sym (ap (λ list. marked (hits cells) list) step)
+    ∙ known.loop-posting.invariant
+
+pub impl-Index-tally-loop-cells-preserved : needs.impl-Index-tally-loop-cells-preserved-goal {𝓁}
+impl-Index-tally-loop-cells-preserved known =
+    let pushed : known.borrow-push.new ≡ known.loop-cells.cells ++ [ blank ] = known.push.ensures.value in
+    (omega (lengths, ap length pushed, known.loop-cells-test.is, known.len.ensures.value),
+     subst (λ list. hits list ≡ blanks (length list)) (sym pushed)
+       (blanks-more known.loop-cells.cells known.loop-cells.invariant.1))
+
+pub impl-Index-tally-overflow_add-at : needs.impl-Index-tally-overflow_add-at-goal {𝓁}
+impl-Index-tally-overflow_add-at known =
+    let step : known.loop-want.want-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    omega only (known.loop-want.invariant.0, known.ranges.query-length, ap length step)
+
+pub impl-Index-candidates-loop-id-preserved : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-candidates-loop-id-preserved-goal {𝓁}
+impl-Index-candidates-loop-id-preserved g known =
+    let keeps = g.F-Filter.keeps known.args.filter.now in
+    let needed = known.args.needed in
+    let cells = known.args.cells.now in
+    let out = known.loop-id.out in
+    let step = rw known.in-Some.is at known.next.ensures.value.lower in
+    let id = known.in-Some.field-0.0.now in
+    let slot = known.in-Some.field-0.1.now in
+    let rest = known.borrow-next.new.left in
+    let parts : known.loop-id.id-iterator.left ≡ (id, slot) ∷ rest = step.0 in
+    let out_is : known.if-at-len.out ≡ out ++ found keeps needed id (get_elem? cells slot) [] =
+      elim known.if-at-len.branch [
+        | inl way ↦
+            let cell = way.element-value.value in
+            let got : get_elem? cells slot ≡ some cell =
+              grind only (way.deref-cell.ensures.value, way.element-value.is, known.at.is) in
+            elim way.after-if-hit.branch [
+              | inl pushed ↦
+                  way.out-is ∙ pushed.out-is ∙ pushed.push.ensures.value
+                  ∙ ap (λ list. out ++ list)
+                      (sym (found-yes keeps needed id (get_elem? cells slot) cell got pushed.if-hit.is
+                        (sym pushed.keep.ensures.value ∙ pushed.if-keep.is)))
+              | inr skipped ↦
+                  way.out-is ∙ skipped.out-is ∙ sym (append-nil out)
+                  ∙ ap (λ list. out ++ list)
+                      (sym (found-no keeps needed id (get_elem? cells slot) cell got
+                        (elim skipped.not-then-hit.branch [
+                          | inl no_hit ↦ inl no_hit.if-hit.is
+                          | inr dropped ↦ inr (sym dropped.keep.ensures.value ∙ dropped.if-keep.is)
+                        ])))
+            ]
+        | inr way ↦
+            way.out-is ∙ sym (append-nil out)
+            ∙ ap (λ list. out ++ list)
+                (sym (found-none keeps needed id (get_elem? cells slot)
+                  (get-past cells slot (omega only (way.if-at-len.is, known.len.ensures.value, known.at.is)))))
+      ] in
+    (omega only (step.1, known.loop-id.invariant.0, ap length parts),
+     ap (λ list. list ++ gathered keeps needed cells rest) out_is
+     ∙ append_assoc out (found keeps needed id (get_elem? cells slot) []) (gathered keeps needed cells rest)
+     ∙ ap (λ list. out ++ list)
+         (sym (found-after keeps needed id (get_elem? cells slot) (gathered keeps needed cells rest)))
+     ∙ ap (λ list. out ++ gathered keeps needed cells list) (sym parts)
+     ∙ known.loop-id.invariant.1)
+
+pub impl-Index-candidates-returns : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-candidates-returns-goal {𝓁}
+impl-Index-candidates-returns g known =
+    let keeps = g.F-Filter.keeps known.args.filter.now in
+    let needed = known.args.needed in
+    let cells = known.args.cells.now in
+    let out = known.loop-id.out in
+    let ends = rw known.in-None.is at known.next.ensures.value.lower in
+    let empty : known.loop-id.id-iterator.left ≡ [] =
+      elim ends.0 [
+        | inl none_left ↦
+            length-zero known.loop-id.id-iterator.left (omega only (none_left, known.loop-id.invariant.0))
+        | inr is ↦ is
+      ] in
+    let is : out ≡ gathered keeps needed cells known.args.self.now.slots =
+      sym (append-nil out)
+      ∙ ap (λ list. out ++ gathered keeps needed cells list) (sym empty)
+      ∙ known.loop-id.invariant.1 in
+    (is,
+     subst (λ list. Climbing list) (sym is)
+       (gathered-climbing keeps needed cells known.args.self.now.slots known.iter.ensures.valid.ascends))
+
+-- ---- A search
+
+pub impl-Index-search-returns-clause-at_most : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-search-returns-clause-at_most-goal {𝓁}
+impl-Index-search-returns-clause-at_most g known =
+    (search-facts known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
+      known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
+      (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
+      known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
+      known.candidates-candidates.ensures.value.1
+      (known.best_of.ensures.value
+        ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).0
+
+pub impl-Index-search-returns-clause-sorted : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-search-returns-clause-sorted-goal {𝓁}
+impl-Index-search-returns-clause-sorted g known =
+    (search-facts known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
+      known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
+      (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
+      known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
+      known.candidates-candidates.ensures.value.1
+      (known.best_of.ensures.value
+        ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).1
+
+pub impl-Index-search-returns-clause-distinct : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-search-returns-clause-distinct-goal {𝓁}
+impl-Index-search-returns-clause-distinct g known =
+    (search-facts known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
+      known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
+      (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
+      known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
+      known.candidates-candidates.ensures.value.1
+      (known.best_of.ensures.value
+        ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).2
+
+pub impl-Index-search-returns-clause-found : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-search-returns-clause-found-goal {𝓁}
+impl-Index-search-returns-clause-found g known =
+    (search-facts known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
+      known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
+      (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
+      known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
+      known.candidates-candidates.ensures.value.1
+      (known.best_of.ensures.value
+        ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).3
+

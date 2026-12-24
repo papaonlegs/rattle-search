@@ -166,7 +166,9 @@ fn pack(slot: u32, count: u32) -> u32 {
     ((slot & 0x00ff_ffff) << 8) | count
 }
 
-fn slot_of(posting: u32) -> usize {
+fn slot_of(posting: u32) -> usize
+    ensures { result ≡ specs.slot_of posting }
+{
     (posting >> 8) as usize
 }
 
@@ -474,8 +476,10 @@ impl Index {
     }
 
     /// Adds one term's postings to what the search has found.
-    fn mark(&self, cells: &mut Vec<Cell>, list: &[u32], weight: u64, required: bool) {
-        for posting in list.iter() {
+    fn mark(&self, cells: &mut Vec<Cell>, list: &[u32], weight: u64, required: bool)
+        ensures { specs.hits cells.new ≡ specs.marked (specs.hits cells.old) list.now }
+    {
+        for posting in list {
             let slot = slot_of(*posting);
             let part = match self.docs.get(slot) {
                 Some(doc) => {
@@ -492,40 +496,55 @@ impl Index {
     }
 
     /// What every term of the query finds, by slot, and how many different
-    /// required terms the query has.
-    fn tally(&self, query: &[Want]) -> (Vec<Cell>, u32) {
-        let mut cells: Vec<Cell> = vec![Cell { score: 0, found: 0, hit: false }; self.docs.len()];
+    /// required terms the query has. A term that was there before marks its
+    /// documents again and adds nothing.
+    fn tally(&self, query: &[Want]) -> (Vec<Cell>, u32)
+        ensures {
+            specs.hits result.0
+            ≡ specs.marked_all self.now.terms (specs.blanks (length self.now.docs)) query.now
+        }
+    {
+        let slots = self.docs.len();
+        let mut cells: Vec<Cell> = Vec::with_capacity(slots);
+        while cells.len() < slots {
+            cells.push(Cell { score: 0, found: 0, hit: false });
+        }
         let mut needed: u32 = 0;
-        for (at, want) in query.iter().enumerate() {
-            if is_first(query, at) {
-                let required = is_required(query, want.text.as_str());
-                if required {
-                    needed = needed.saturating_add(1);
-                }
-                match self.terms.get(want.text.as_str()) {
-                    Some(list) => {
-                        let weight = rarity(self.slots.len() as u64, self.having(list.as_slice()));
-                        self.mark(&mut cells, list.as_slice(), weight, required);
-                    }
-                    None => {}
-                }
+        let mut at: usize = 0;
+        for want in query {
+            let first = is_first(query, at);
+            let required = first && is_required(query, want.text.as_str());
+            if required {
+                needed = needed.saturating_add(1);
             }
+            match self.terms.get(want.text.as_str()) {
+                Some(list) => {
+                    let weight = if first { rarity(self.slots.len() as u64, self.having(list.as_slice())) } else { 0 };
+                    self.mark(&mut cells, list.as_slice(), weight, required);
+                }
+                None => {}
+            }
+            at += 1;
         }
         (cells, needed)
     }
 
     /// One hit for each document that a term of the query found and the
     /// filter lets through, in the order of their ids.
-    fn candidates<F: Filter>(&self, cells: &Vec<Cell>, needed: u32, filter: &F) -> Vec<Hit> {
+    fn candidates<F: Filter>(&self, cells: &Vec<Cell>, needed: u32, filter: &F) -> Vec<Hit>
+        ensures {
+            (result ≡ specs.gathered (F-Filter.keeps filter.now) needed cells.now self.now.slots)
+            × specs.Climbing result
+        }
+    {
         let mut out: Vec<Hit> = Vec::new();
         for (id, slot) in self.slots.iter() {
-            match cells.get(*slot as usize) {
-                Some(cell) => {
-                    if cell.hit && filter.keep(*id) {
-                        out.push(Hit { id: *id, score: cell.score, all: cell.found >= needed });
-                    }
+            let at = *slot as usize;
+            if at < cells.len() {
+                let cell = cells[at];
+                if cell.hit && filter.keep(*id) {
+                    out.push(Hit { id: *id, score: cell.score, all: cell.found >= needed });
                 }
-                None => {}
             }
         }
         out
@@ -535,7 +554,14 @@ impl Index {
     /// best first. With `all_first`, a document with every required term
     /// comes before one without. Then the higher score comes first, and on
     /// equal scores the lower id.
-    pub fn search<F: Filter>(&self, query: &[Want], k: usize, filter: &F, all_first: bool) -> Vec<Hit> {
+    pub fn search<F: Filter>(&self, query: &[Want], k: usize, filter: &F, all_first: bool) -> Vec<Hit>
+        ensures at_most { length result ≤ k }
+        ensures sorted { specs.Sorted all_first result }
+        ensures distinct { specs.Distinct result }
+        ensures found {
+            specs.Each (specs.Found (F-Filter.keeps filter.now) self.now.slots self.now.terms query.now) result
+        }
+    {
         let (cells, needed) = self.tally(query);
         let candidates = self.candidates(&cells, needed, filter);
         best_of(candidates.as_slice(), k, all_first)

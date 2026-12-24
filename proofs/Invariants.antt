@@ -2,10 +2,12 @@ from RattleGenerated.Prelude use ThisTarget, ◌≡◌, ⊤
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from native.List use drop, length
-from std.List use []
+from std.List use [], ◌++◌
 from Rattle.rattle_search.crate.given {𝓁} use
-    keep-given, best_of-given
-from Rattle.rattle_search.specs use ahead, kept_all
+    keep-given, best_of-given, impl-Index-mark-given, impl-Index-tally-given,
+    impl-Index-candidates-given
+from Rattle.rattle_search.specs use ahead, blanks, gathered, hits, kept_all, marked, marked_all
+from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
 
 -- The hits before `at` are not better than the new one.
 abbrev pub keep : keep-given
@@ -24,4 +26,32 @@ best_of = record {
       (length now.best ≤ now.k)
       × (kept_all now.all_first now.k now.best now.hit-iterator
         ≡ kept_all now.all_first now.k [] now.candidates.now);
+}
+
+-- Marking the postings that are left, after those that are done, marks them all.
+abbrev pub impl-Index-mark : impl-Index-mark-given
+impl-Index-mark = record {
+  loop-posting = λ now.
+      marked (hits now.cells.old) now.posting-iterator
+      ≡ marked (hits now.args.cells.old) now.list.now;
+}
+
+abbrev pub impl-Index-tally : impl-Index-tally-given
+impl-Index-tally = record {
+  loop-cells = λ now.
+      (length now.cells ≤ now.slots) × (hits now.cells ≡ blanks (length now.cells));
+  loop-cells-measure = λ now. now.slots - length now.cells;
+  loop-want = λ now.
+      (now.at + length now.want-iterator ≡ length now.query.now)
+      × (marked_all now.self.now.terms (hits now.cells) now.want-iterator
+        ≡ marked_all now.self.now.terms (blanks (length now.self.now.docs)) now.query.now);
+}
+
+-- The hits so far, and then those of the entries that are left, are those of all.
+abbrev pub impl-Index-candidates : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → (generics : _) → impl-Index-candidates-given generics
+impl-Index-candidates generics = record {
+  loop-id = λ now.
+      (now.id-iterator.len ≡ length now.id-iterator.left)
+      × (now.out ++ gathered (generics.F-Filter.keeps now.filter.now) now.needed now.cells.now now.id-iterator.left
+        ≡ gathered (generics.F-Filter.keeps now.filter.now) now.needed now.cells.now now.self.now.slots);
 }

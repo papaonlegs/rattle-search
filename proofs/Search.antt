@@ -1,0 +1,40 @@
+-- A search, from what its three steps give.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.rattle_search.crate.proofs.Found use Seen, found-holds, gathered-seen
+from Rattle.rattle_search.crate.proofs.Lists use each-implies
+from Rattle.rattle_search.crate.proofs.Top use top-distinct, top-each, top-short, top-sorted
+from Rattle.rattle_search.specs use
+    Climbing, Distinct, Each, Found, Sorted, blanks, gathered, hits, marked_all, top
+from Rattle.rattle_search.types use Cell, Hit, Want
+from native.List use get_elem?, length
+from std.Bool use Bool, true
+from std.List use List
+from std.Option use some
+from std.Path use subst, sym, ◌≡◌
+
+pub search-facts :
+    (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ))
+    (query : List Want) (needed n : ℕ) (cells : List Cell) (candidates result : List Hit)
+    → hits cells ≡ marked_all terms (blanks n) query
+    → candidates ≡ gathered keeps needed cells slots
+    → Climbing candidates
+    → result ≡ top all_first k candidates
+    → (length result ≤ k) × Sorted all_first result × Distinct result
+      × Each (Found keeps slots terms query) result
+search-facts all_first k keeps slots terms query needed n cells candidates result tallied are climbing is =
+    subst
+      (λ list.
+        (length list ≤ k) × Sorted all_first list × Distinct list × Each (Found keeps slots terms query) list)
+      (sym is)
+      (top-short all_first k candidates, top-sorted all_first k candidates,
+       top-distinct all_first k candidates climbing,
+       top-each (Found keeps slots terms query) all_first k candidates
+         (subst (λ list. Each (Found keeps slots terms query) list) (sym are)
+           (each-implies (Seen keeps cells slots) (Found keeps slots terms query)
+             (λ hit seen.
+               (seen.0, seen.1,
+                found-holds terms n query seen.0
+                  (subst (λ flags. get_elem? flags seen.0 ≡ some true) tallied seen.2),
+                seen.3))
+             (gathered keeps needed cells slots) (gathered-seen keeps needed cells slots))))

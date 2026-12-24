@@ -1,0 +1,118 @@
+-- The best k of some hits: what the list has because of what the hits had.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rattle_search.crate.proofs.Lists use
+    each-drop, each-implies, each-reverse, pairs-drop, pairs-implies, pairs-reverse
+from Rattle.rattle_search.crate.proofs.Order use distinct-put, each-put, placed-put, rising-put
+from Rattle.rattle_search.specs use
+    Climbing, Distinct, Each, Pairs, Rising, Sorted, better, kept, kept_all, last_k, placed, put, top
+from Rattle.rattle_search.types use Hit
+from native.List use drop, length, length-reverse, lengths
+from std.Bool use Bool, false, true
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One more hit
+
+pub each-kept : (P : Hit → Type 0) (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → P hit
+    → Each P best
+    → Each P (kept all_first k best hit)
+each-kept P all_first k best hit here all =
+    subst (λ list. Each P (last_k k list)) (sym (placed-put all_first hit best))
+      (each-drop P (length (put all_first hit best) - k) (put all_first hit best)
+        (each-put P all_first hit best here all))
+
+pub rising-kept : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → Rising all_first best
+    → Rising all_first (kept all_first k best hit)
+rising-kept all_first k best hit rising =
+    subst (λ list. Rising all_first (last_k k list)) (sym (placed-put all_first hit best))
+      (pairs-drop (λ (one other : Hit). better all_first one other ≡ false)
+        (length (put all_first hit best) - k) (put all_first hit best)
+        (rising-put all_first hit best rising))
+
+pub distinct-kept : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → Each (λ other. ¬ (other.id ≡ hit.id)) best
+    → Distinct best
+    → Distinct (kept all_first k best hit)
+distinct-kept all_first k best hit apart distinct =
+    subst (λ list. Distinct (last_k k list)) (sym (placed-put all_first hit best))
+      (pairs-drop (λ (one other : Hit). ¬ (one.id ≡ other.id))
+        (length (put all_first hit best) - k) (put all_first hit best)
+        (distinct-put all_first hit best apart distinct))
+
+pub short-kept : (all_first : Bool) (k : ℕ) (best : List Hit) (hit : Hit)
+    → length (kept all_first k best hit) ≤ k
+short-kept all_first k best hit = omega lengths
+
+-- ---- All of them
+
+pub each-kept_all : (P : Hit → Type 0) (all_first : Bool) (k : ℕ) (best hits : List Hit)
+    → Each P best
+    → Each P hits
+    → Each P (kept_all all_first k best hits)
+each-kept_all P all_first k best [] all _ = all
+each-kept_all P all_first k best (hit ∷ rest) all (here, there) =
+    each-kept_all P all_first k (kept all_first k best hit) rest
+      (each-kept P all_first k best hit here all) there
+
+pub rising-kept_all : (all_first : Bool) (k : ℕ) (best hits : List Hit)
+    → Rising all_first best
+    → Rising all_first (kept_all all_first k best hits)
+rising-kept_all all_first k best [] rising = rising
+rising-kept_all all_first k best (hit ∷ rest) rising =
+    rising-kept_all all_first k (kept all_first k best hit) rest
+      (rising-kept all_first k best hit rising)
+
+pub short-kept_all : (all_first : Bool) (k : ℕ) (best hits : List Hit)
+    → length best ≤ k
+    → length (kept_all all_first k best hits) ≤ k
+short-kept_all all_first k best [] short = short
+short-kept_all all_first k best (hit ∷ rest) short =
+    short-kept_all all_first k (kept all_first k best hit) rest (short-kept all_first k best hit)
+
+-- Hits whose ids rise, kept after hits with lower ids, leave no id twice.
+pub distinct-kept_all : (all_first : Bool) (k : ℕ) (best hits : List Hit)
+    → Distinct best
+    → Climbing hits
+    → Each (λ lower. Each (λ (hit : Hit). lower.id < hit.id) hits) best
+    → Distinct (kept_all all_first k best hits)
+distinct-kept_all all_first k best [] distinct _ _ = distinct
+distinct-kept_all all_first k best (hit ∷ rest) distinct (first, others) below =
+    distinct-kept_all all_first k (kept all_first k best hit) rest
+      (distinct-kept all_first k best hit
+        (each-implies (λ lower. Each (λ (other : Hit). lower.id < other.id) (hit ∷ rest))
+          (λ lower. ¬ (lower.id ≡ hit.id)) (λ lower under. omega) best below)
+        distinct)
+      others
+      (each-kept (λ lower. Each (λ (other : Hit). lower.id < other.id) rest) all_first k best hit first
+        (each-implies (λ lower. Each (λ (other : Hit). lower.id < other.id) (hit ∷ rest))
+          (λ lower. Each (λ (other : Hit). lower.id < other.id) rest) (λ lower under. under.1) best below))
+
+-- ---- The result
+
+pub top-short : (all_first : Bool) (k : ℕ) (hits : List Hit) → length (top all_first k hits) ≤ k
+top-short all_first k hits =
+    omega only (length-reverse (kept_all all_first k [] hits), short-kept_all all_first k [] hits omega)
+
+pub top-sorted : (all_first : Bool) (k : ℕ) (hits : List Hit) → Sorted all_first (top all_first k hits)
+top-sorted all_first k hits =
+    pairs-reverse (λ (one other : Hit). better all_first one other ≡ false)
+      (kept_all all_first k [] hits) (rising-kept_all all_first k [] hits tt)
+
+pub top-each : (P : Hit → Type 0) (all_first : Bool) (k : ℕ) (hits : List Hit)
+    → Each P hits
+    → Each P (top all_first k hits)
+top-each P all_first k hits all =
+    each-reverse P (kept_all all_first k [] hits) (each-kept_all P all_first k [] hits tt all)
+
+pub top-distinct : (all_first : Bool) (k : ℕ) (hits : List Hit)
+    → Climbing hits
+    → Distinct (top all_first k hits)
+top-distinct all_first k hits climbing =
+    pairs-implies (λ (one other : Hit). ¬ (other.id ≡ one.id)) (λ (one other : Hit). ¬ (one.id ≡ other.id))
+      (λ one other differs same. differs (sym same)) (top all_first k hits)
+      (pairs-reverse (λ (one other : Hit). ¬ (one.id ≡ other.id)) (kept_all all_first k [] hits)
+        (distinct-kept_all all_first k [] hits tt climbing tt))

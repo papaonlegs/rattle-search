@@ -1,0 +1,78 @@
+-- Lists of which every element has a property, or every two a relation.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.rattle_search.specs use Each, Pairs
+from native.List use drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], reverse, reverse_aux, ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- A property of what a test chooses, from each of its two cases.
+pub cond-cases : {A : Type 0} (P : A → Type 0) (test : Bool) (one other : A)
+    → (test ≡ true → P one)
+    → (test ≡ false → P other)
+    → P (cond test one other)
+cond-cases P true one other on_true _ = on_true refl
+cond-cases P false one other _ on_false = on_false refl
+
+mod _ {A : Type 0} where
+  pub each-all : (P : A → Type 0) → ((x : A) → P x) → (list : List A) → Each P list
+  each-all P all [] = tt
+  each-all P all (x ∷ rest) = (all x, each-all P all rest)
+
+  pub each-implies : (P Q : A → Type 0) → ((x : A) → P x → Q x) → (list : List A) → Each P list → Each Q list
+  each-implies P Q step [] _ = tt
+  each-implies P Q step (x ∷ rest) (here, there) = (step x here, each-implies P Q step rest there)
+
+  pub each-both : (P Q : A → Type 0) (list : List A)
+      → Each P list
+      → Each Q list
+      → Each (λ x. P x × Q x) list
+  each-both P Q [] _ _ = tt
+  each-both P Q (x ∷ rest) (here, there) (also, others) = ((here, also), each-both P Q rest there others)
+
+  pub each-drop : (P : A → Type 0) (n : ℕ) (list : List A) → Each P list → Each P (drop n list)
+  each-drop P zero list all = all
+  each-drop P (suc n) [] _ = tt
+  each-drop P (suc n) (x ∷ rest) (_, there) = each-drop P n rest there
+
+  pub pairs-drop : (R : A → A → Type 0) (n : ℕ) (list : List A) → Pairs R list → Pairs R (drop n list)
+  pairs-drop R zero list all = all
+  pairs-drop R (suc n) [] _ = tt
+  pairs-drop R (suc n) (x ∷ rest) (_, there) = pairs-drop R n rest there
+
+  pub pairs-implies : (R S : A → A → Type 0)
+      → ((x y : A) → R x y → S x y)
+      → (list : List A)
+      → Pairs R list
+      → Pairs S list
+  pairs-implies R S step [] _ = tt
+  pairs-implies R S step (x ∷ rest) (here, there) =
+      (each-implies (R x) (S x) (step x) rest here, pairs-implies R S step rest there)
+
+  each-reverse_aux : (P : A → Type 0) (list done : List A)
+      → Each P list
+      → Each P done
+      → Each P (reverse_aux list done)
+  each-reverse_aux P [] done _ all = all
+  each-reverse_aux P (x ∷ rest) done (here, there) all = each-reverse_aux P rest (x ∷ done) there (here, all)
+
+  pub each-reverse : (P : A → Type 0) (list : List A) → Each P list → Each P (reverse list)
+  each-reverse P list all = each-reverse_aux P list [] all tt
+
+  -- What is left stands before what is done, turned round.
+  pairs-reverse_aux : (R : A → A → Type 0) (list done : List A)
+      → Pairs R list
+      → Pairs (λ x y. R y x) done
+      → Each (λ x. Each (λ y. R y x) done) list
+      → Pairs (λ x y. R y x) (reverse_aux list done)
+  pairs-reverse_aux R [] done _ pairs _ = pairs
+  pairs-reverse_aux R (x ∷ rest) done (here, there) pairs (cross, crosses) =
+      pairs-reverse_aux R rest (x ∷ done) there (cross, pairs)
+        (each-both (R x) (λ z. Each (λ y. R y z) done) rest here crosses)
+
+  pub pairs-reverse : (R : A → A → Type 0) (list : List A)
+      → Pairs R list
+      → Pairs (λ x y. R y x) (reverse list)
+  pairs-reverse R list pairs =
+      pairs-reverse_aux R list [] pairs tt (each-all (λ x. Unit {0}) (λ _. tt) list)
