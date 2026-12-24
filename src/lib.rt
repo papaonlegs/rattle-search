@@ -338,7 +338,9 @@ impl Index {
 
     /// Adds a document. An id that is there already is refused, as is a term
     /// in a field that the index doesn't have, and the index stays as it was.
-    pub fn add(&mut self, id: u64, terms: Vec<Term>) -> Result<(), Refused> {
+    pub fn add(&mut self, id: u64, terms: Vec<Term>) -> Result<(), Refused>
+        ensures added { result ≡ Ok tt → specs.indexed id self.new.slots ≡ true }
+    {
         if self.slots.contains_key(&id) {
             return Err(Refused::Present);
         }

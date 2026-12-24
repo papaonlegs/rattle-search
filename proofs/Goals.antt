@@ -251,3 +251,13 @@ impl-Index-remove-returns-clause-others known =
     others-removed known.args.id known.args.self.old.slots known.args.self.new.slots
       known.remove-slot.ensures.removes.1.0.0.ascends
       (same ∙ known.remove-slot.ensures.removes.1.1)
+
+-- ---- Putting a document in
+
+pub impl-Index-add-returns-clause-added : needs.impl-Index-add-returns-clause-added-goal {𝓁}
+impl-Index-add-returns-clause-added known =
+    let same : known.args.self.new.slots ≡ known.borrow-insert.new = grind only known.end-self in
+    λ _.
+      indexed-inserted known.args.id known.in-Some.field-0 known.borrow-post-2.new.slots
+        known.args.self.new.slots known.insert.ensures.value.1.0.0.ascends
+        (same ∙ known.insert.ensures.value.1.1)
