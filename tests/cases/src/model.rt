@@ -1,0 +1,470 @@
+//! A search that is slow and plainly right: a list of documents, read from end
+//! to end for every question. `Both` keeps one next to an index and compares.
+
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_search::{Explanation, Field, Hit, Index, Part, Refused, Term, Want, rarity};
+
+use crate::sieve::Sieve;
+
+#[derive(Drop)]
+pub struct Model {
+    pub fields: Vec<Field>,
+    pub k1: u32,
+    pub b: u32,
+    pub docs: Vec<(u64, Vec<Term>)>,
+}
+
+/// One different term of a query, with its count in every document.
+#[derive(Drop)]
+struct Column {
+    text: String,
+    required: bool,
+    counts: Vec<u64>,
+    having: u64,
+}
+
+pub fn real(n: u64) -> MaybeNan<f64> {
+    n.cast()
+}
+
+pub fn real_log2(x: MaybeNan<f64>) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(x.to_bits()).log2_nearest())
+}
+
+/// Every different term of a query once, in order, required if any use is.
+fn distinct(query: &Vec<Want>) -> Vec<(String, bool)> {
+    let mut list: Vec<(String, bool)> = Vec::new();
+    for want in query.iter() {
+        let mut known = false;
+        for entry in list.iter_mut() {
+            if entry.0.as_str() == want.text.as_str() {
+                known = true;
+                entry.1 = entry.1 | want.required;
+            }
+        }
+        if !known {
+            list.push((want.text.clone(), want.required));
+        }
+    }
+    list
+}
+
+impl Model {
+    pub fn place(&self, id: u64) -> Option<usize> {
+        for (at, doc) in self.docs.iter().enumerate() {
+            if doc.0 == id {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    fn fits(&self, terms: &Vec<Term>) -> bool {
+        let mut fits = true;
+        for term in terms.iter() {
+            if self.fields.get(term.field as usize).is_none() {
+                fits = false;
+            }
+        }
+        fits
+    }
+
+    fn count(&self, terms: &Vec<Term>, text: &str) -> u64 {
+        let mut count: u64 = 0;
+        for term in terms.iter() {
+            if term.text.as_str() == text {
+                match self.fields.get(term.field as usize) {
+                    Some(field) => count = count.saturating_add(field.weight as u64),
+                    None => {}
+                }
+            }
+        }
+        if count > 255 { 255 } else { count }
+    }
+
+    fn length(&self, terms: &Vec<Term>) -> u64 {
+        let mut length: u64 = 0;
+        for term in terms.iter() {
+            match self.fields.get(term.field as usize) {
+                Some(field) => length = length.saturating_add(field.length as u64),
+                None => {}
+            }
+        }
+        if length > 0xffff_ffff { 0xffff_ffff } else { length }
+    }
+
+    fn lengths(&self) -> (Vec<u64>, u64) {
+        let mut list: Vec<u64> = Vec::new();
+        let mut total: u64 = 0;
+        for doc in self.docs.iter() {
+            let length = self.length(&doc.1);
+            total = total.saturating_add(length);
+            list.push(length);
+        }
+        (list, total)
+    }
+
+    fn columns(&self, query: &Vec<Want>) -> Vec<Column> {
+        let mut columns: Vec<Column> = Vec::new();
+        for (text, required) in distinct(query) {
+            let mut counts: Vec<u64> = Vec::new();
+            let mut having: u64 = 0;
+            for doc in self.docs.iter() {
+                let count = self.count(&doc.1, text.as_str());
+                if count != 0 {
+                    having = having.saturating_add(1);
+                }
+                counts.push(count);
+            }
+            columns.push(Column { text, required, counts, having });
+        }
+        columns
+    }
+
+    /// The formula in whole numbers, multiplied out by mean length and by the
+    /// thousandths of `k1` and `b`.
+    fn part(&self, count: u64, having: u64, length: u64, total: u64) -> u64 {
+        if count == 0 {
+            return 0;
+        }
+        let documents = self.docs.len() as u64;
+        let total: u128 = if total == 0 { 1 } else { total as u128 };
+        let b: u128 = if self.b > 1000 { 1000 } else { self.b as u128 };
+        let k1 = self.k1 as u128;
+        // The document's length over the mean one, less one, times b * 1000 * total.
+        let longer = (length as u128).saturating_mul(documents as u128).saturating_mul(b);
+        let norm = total.saturating_mul(1000).saturating_add(longer).saturating_sub(total.saturating_mul(b));
+        let under = total.saturating_mul(count as u128).saturating_mul(1_000_000).saturating_add(norm.saturating_mul(k1));
+        let over = (rarity(documents, having) as u128)
+            .saturating_mul(total)
+            .saturating_mul(k1.saturating_mul(1000).saturating_add(1_000_000))
+            .saturating_mul(count as u128);
+        if under == 0 {
+            return 0;
+        }
+        let whole = over / under;
+        if whole > 0xffff_ffff_ffff_ffff { 0xffff_ffff_ffff_ffff } else { whole as u64 }
+    }
+
+    /// The textbook's formula, in floats.
+    fn real_part(&self, count: u64, having: u64, length: u64, total: u64) -> MaybeNan<f64> {
+        let one: MaybeNan<f64> = 1.0;
+        let half: MaybeNan<f64> = 0.5;
+        let thousand: MaybeNan<f64> = 1000.0;
+        let documents = real(self.docs.len() as u64);
+        let k1 = real(self.k1 as u64) / thousand;
+        let b = if self.b > 1000 { one } else { real(self.b as u64) / thousand };
+        let idf = real_log2(one + (documents - real(having) + half) / (real(having) + half));
+        let ratio = if total == 0 { real(0) } else { real(length) / (real(total) / documents) };
+        let tf = real(count);
+        idf * (tf * (k1 + one)) / (tf + k1 * (one - b + b * ratio))
+    }
+
+    pub fn search(&self, query: &Vec<Want>, k: usize, sieve: Sieve, all_first: bool) -> Vec<Hit> {
+        let columns = self.columns(query);
+        let (lengths, total) = self.lengths();
+        let mut rows: Vec<(bool, u64, u64, bool)> = Vec::new();
+        for (at, doc) in self.docs.iter().enumerate() {
+            let length = nth(&lengths, at);
+            let mut score: u64 = 0;
+            let mut any = false;
+            let mut all = true;
+            for column in columns.iter() {
+                let count = nth(&column.counts, at);
+                if count > 0 {
+                    any = true;
+                } else if column.required {
+                    all = false;
+                }
+                score = score.saturating_add(self.part(count, column.having, length, total));
+            }
+            if any && sieve.allows(doc.0) {
+                // Sorted upwards: complete ones first, then the high scores, then the low ids.
+                rows.push((all_first && !all, !score, doc.0, all));
+            }
+        }
+        rows.sort();
+        let mut hits: Vec<Hit> = Vec::new();
+        for row in rows {
+            if hits.len() < k {
+                hits.push(Hit { id: row.2, score: !row.1, all: row.3 });
+            }
+        }
+        hits
+    }
+
+    pub fn explain(&self, query: &Vec<Want>, id: u64) -> Option<Explanation> {
+        let at = self.place(id)?;
+        let (lengths, total) = self.lengths();
+        let length = nth(&lengths, at);
+        let documents = self.docs.len() as u64;
+        let mut parts: Vec<Part> = Vec::new();
+        let mut score: u64 = 0;
+        let mut all = true;
+        for column in self.columns(query) {
+            let count = nth(&column.counts, at);
+            let part = self.part(count, column.having, length, total);
+            if count == 0 && column.required {
+                all = false;
+            }
+            score = score.saturating_add(part);
+            let rare = if column.having == 0 { 0 } else { rarity(documents, column.having) };
+            parts.push(Part {
+                text: column.text.clone(),
+                required: column.required,
+                count: if count > 255 { 255 } else { count as u32 },
+                having: column.having,
+                rarity: rare,
+                score: part,
+            });
+        }
+        let length = if length > 0xffff_ffff { 0xffff_ffff } else { length as u32 };
+        Some(Explanation { id, length, documents, total_length: total, score, all, parts })
+    }
+
+    /// The score is as near the textbook's, in floats, as whole 65536ths
+    /// allow: each term's rarity is the difference of two logarithms that are
+    /// each less than 2 too low, that is multiplied by at most k1 + 1, and
+    /// the product is rounded down.
+    pub fn is_near(&self, query: &Vec<Want>, hit: &Hit) -> bool {
+        let Some(at) = self.place(hit.id) else {
+            return false;
+        };
+        let (lengths, total) = self.lengths();
+        let mut sum = real(0);
+        let mut slack = real(0);
+        for column in self.columns(query) {
+            let count = nth(&column.counts, at);
+            if count > 0 {
+                sum = sum + self.real_part(count, column.having, nth(&lengths, at), total);
+                slack = slack + real(2) * (real(self.k1 as u64) / real(1000) + real(1)) + real(1);
+            }
+        }
+        let sum = sum * real(65536);
+        let apart = (sum - real(hit.score)).abs();
+        apart <= slack + sum / real(1_000_000_000)
+    }
+
+    /// How many different terms count for anything.
+    pub fn terms(&self) -> usize {
+        let mut list: Vec<String> = Vec::new();
+        for doc in self.docs.iter() {
+            for term in doc.1.iter() {
+                match self.fields.get(term.field as usize) {
+                    Some(field) => {
+                        if field.weight > 0 {
+                            list.push(term.text.clone());
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        list.sort();
+        let mut count: usize = 0;
+        let mut last: Option<String> = None;
+        for text in list {
+            let same = match &last {
+                Some(other) => other.as_str() == text.as_str(),
+                None => false,
+            };
+            if !same {
+                count = count.saturating_add(1);
+            }
+            last = Some(text);
+        }
+        count
+    }
+}
+
+pub fn nth(list: &Vec<u64>, at: usize) -> u64 {
+    match list.get(at) {
+        Some(n) => *n,
+        None => 0,
+    }
+}
+
+/// A term that no document has: how rare it is means nothing, so the long runs
+/// don't compare it. `removal` in `edges.rt` has a case of its own for it.
+fn leveled(why: Option<Explanation>) -> Option<Explanation> {
+    let mut why = why?;
+    for part in why.parts.iter_mut() {
+        if part.having == 0 {
+            part.rarity = 0;
+        }
+    }
+    Some(why)
+}
+
+/// The same explanation, but for the rarity of terms that no document has.
+pub fn same_reasons(one: Option<Explanation>, other: Option<Explanation>) -> bool {
+    leveled(one) == leveled(other)
+}
+
+/// An index and the model, given the same documents and asked the same things.
+#[derive(Drop)]
+pub struct Both {
+    pub index: Index,
+    pub model: Model,
+    pub wrong: u32,
+    /// Searches and explanations compared, and hits in them.
+    pub asked: u64,
+    pub hits: u64,
+}
+
+impl Both {
+    pub fn new(fields: Vec<Field>) -> Both {
+        Both {
+            index: Index::new(fields.clone()),
+            model: Model { fields, k1: 1200, b: 750, docs: Vec::new() },
+            wrong: 0,
+            asked: 0,
+            hits: 0,
+        }
+    }
+
+    pub fn set_ranking(&mut self, k1: u32, b: u32) {
+        self.index.set_ranking(k1, b);
+        self.model.k1 = k1;
+        self.model.b = b;
+    }
+
+    /// Says what went wrong, the first few times.
+    #[unconfined]
+    pub fn note(&mut self, ok: bool, what: &str) {
+        if !ok {
+            if self.wrong < 5 {
+                println!("     wrong: {} ({} documents)", what, self.model.docs.len());
+            }
+            self.wrong = self.wrong.saturating_add(1);
+        }
+    }
+
+    /// Nothing was wrong since the last time this was asked.
+    pub fn is_right(&mut self) -> bool {
+        let right = self.wrong == 0;
+        self.wrong = 0;
+        right
+    }
+
+    #[unconfined]
+    fn sizes(&mut self, id: u64) {
+        let count = self.model.docs.len();
+        let same = self.index.len() == count
+            && self.index.is_empty() == (count == 0)
+            && self.index.contains(id) == self.model.place(id).is_some();
+        self.note(same, "len, is_empty or contains");
+    }
+
+    #[unconfined]
+    pub fn add(&mut self, id: u64, terms: Vec<Term>) {
+        let expected = if self.model.place(id).is_some() {
+            Err(Refused::Present)
+        } else if !self.model.fits(&terms) {
+            Err(Refused::NoField)
+        } else {
+            Ok(())
+        };
+        let given = self.index.add(id, terms.clone());
+        self.note(given == expected, "the answer of add");
+        if expected.is_ok() {
+            self.model.docs.push((id, terms));
+        }
+        self.sizes(id);
+    }
+
+    #[unconfined]
+    pub fn remove(&mut self, id: u64) {
+        let given = self.index.remove(id);
+        match self.model.place(id) {
+            Some(at) => {
+                self.note(given, "remove of an id that is there");
+                self.forget(at);
+            }
+            None => self.note(!given, "remove of an id that isn't there"),
+        }
+        self.sizes(id);
+    }
+
+    fn forget(&mut self, at: usize) {
+        if at < self.model.docs.len() {
+            let _ = self.model.docs.remove(at);
+        }
+    }
+
+    #[unconfined]
+    pub fn replace(&mut self, id: u64, terms: Vec<Term>) {
+        let fits = self.model.fits(&terms);
+        let expected = if fits { Ok(()) } else { Err(Refused::NoField) };
+        let given = self.index.replace(id, terms.clone());
+        self.note(given == expected, "the answer of replace");
+        if fits {
+            match self.model.place(id) {
+                Some(at) => self.forget(at),
+                None => {}
+            }
+            self.model.docs.push((id, terms));
+        }
+        self.sizes(id);
+    }
+
+    #[unconfined]
+    pub fn sweep(&mut self) {
+        self.index.sweep();
+        let same = self.index.terms() == self.model.terms();
+        self.note(same, "how many terms there are after a sweep");
+    }
+
+    /// The same hits in the same order, with the same scores and flags. Each
+    /// score is near the textbook's, and is what `explain` says.
+    #[unconfined]
+    pub fn search(&mut self, query: &Vec<Want>, k: usize, sieve: Sieve, all_first: bool) {
+        let given = sieve.search(&self.index, query, k, all_first);
+        let expected = self.model.search(query, k, sieve, all_first);
+        self.note(given == expected, "the hits of a search");
+        for hit in given.iter() {
+            let near = self.model.is_near(query, hit);
+            self.note(near, "a score against the textbook's formula in floats");
+            let same = match self.index.explain(query.as_slice(), hit.id) {
+                Some(why) => why.score == hit.score && why.all == hit.all && why.id == hit.id,
+                None => false,
+            };
+            self.note(same, "explain's score or flag against search's");
+        }
+        self.asked = self.asked.saturating_add(1);
+        self.hits = self.hits.saturating_add(given.len() as u64);
+    }
+
+    #[unconfined]
+    pub fn explain(&mut self, query: &Vec<Want>, id: u64) {
+        let given = self.index.explain(query.as_slice(), id);
+        let expected = self.model.explain(query, id);
+        self.note(same_reasons(given, expected), "an explanation");
+        self.asked = self.asked.saturating_add(1);
+    }
+
+    /// Several searches for one query: all of it, a few, none, and filtered.
+    #[unconfined]
+    pub fn ask(&mut self, query: &Vec<Want>) {
+        self.search(query, 0xffff_ffff_ffff_ffff, Sieve::Everything, true);
+        self.search(query, 0xffff_ffff_ffff_ffff, Sieve::Everything, false);
+        self.search(query, 3, Sieve::Everything, true);
+        self.search(query, 1, Sieve::Everything, false);
+        self.search(query, 0, Sieve::Everything, true);
+        self.search(query, 10, Sieve::Nothing, true);
+    }
+
+    /// A new index with only the documents that are in this one.
+    pub fn anew(&self) -> Index {
+        let mut index = Index::new(self.model.fields.clone());
+        index.set_ranking(self.model.k1, self.model.b);
+        for doc in self.model.docs.iter() {
+            let _ = index.add(doc.0, doc.1.clone());
+        }
+        index
+    }
+}

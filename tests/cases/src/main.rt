@@ -1,27 +1,92 @@
 //! Self-checking tests for rattle-search. Exits non-zero on any failure.
+//!
+//!     cases                                            the tests
+//!     cases --full                                     an index with as many documents as it takes
+//!     cases --docs FILE --queries FILE [--expect FILE] [--by-score]
+//!                                                      documents and queries from files (see files.rt)
+//!     cases --bench [MEGABYTES]                        times on made-up notes, 8 MiB by default
+//!
+//! Scores are checked three ways: against numbers worked out by
+//! `tests/expected.py`, against a slow model with its own arithmetic, and
+//! against the textbook's formula in floats.
+//!
+//! Plain Rattle. Functions that print are `#[unconfined]`, and none promises to
+//! end, but every index, cast and sum is still a proof that the build checks.
 #![targets("x86_64-linux")]
 
-use std::process::ExitCode;
+mod bench;
+mod edges;
+mod files;
+mod literal;
+mod made;
+mod model;
+mod random;
+mod sieve;
+mod tally;
+
+use std::env;
 use std::string::String;
 use std::vec::Vec;
 
-use rattle_search::{Everything, Field, Hit, Index, Term, Want};
+use crate::tally::Tally;
+
+/// What follows an option, if it is there.
+fn after<'a>(args: &'a Vec<String>, name: &str) -> Option<&'a str> {
+    for (at, arg) in args.iter().enumerate() {
+        if arg.as_str() == name {
+            return match args.get(at.saturating_add(1)) {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            };
+        }
+    }
+    None
+}
+
+fn has(args: &Vec<String>, name: &str) -> bool {
+    for arg in args.iter() {
+        if arg.as_str() == name {
+            return true;
+        }
+    }
+    false
+}
 
 #[unconfined]
-#[partial]
-fn main() -> ExitCode {
-    let mut fields: Vec<Field> = Vec::new();
-    fields.push(Field { weight: 1, length: 1 });
-    let mut index = Index::new(fields);
-    let mut terms: Vec<Term> = Vec::new();
-    terms.push(Term { text: String::from("lemon"), field: 0 });
-    terms.push(Term { text: String::from("tree"), field: 0 });
-    let added = index.add(7, terms).is_ok();
-    let mut query: Vec<Want> = Vec::new();
-    query.push(Want { text: String::from("lemon"), required: true });
-    let hits: Vec<Hit> = index.search(query.as_slice(), 10, &Everything, true);
-    for hit in hits.iter() {
-        println!("hit {} {} {}", hit.id, hit.score, hit.all);
+fn main() -> u8 {
+    let args: Vec<String> = env::args().collect();
+    if has(&args, "--bench") {
+        let megabytes = match after(&args, "--bench") {
+            Some(text) => match text.parse::<u64>() {
+                Ok(n) => n,
+                Err(_) => 8,
+            },
+            None => 8,
+        };
+        return bench::run(megabytes);
     }
-    if added && hits.len() == 1 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    if let Some(docs) = after(&args, "--docs") {
+        let Some(queries) = after(&args, "--queries") else {
+            println!("--docs needs --queries");
+            return 2;
+        };
+        return files::run(docs, queries, after(&args, "--expect"), !has(&args, "--by-score"));
+    }
+    let mut t = Tally::new();
+    if has(&args, "--full") {
+        edges::full(&mut t);
+    } else if args.len() > 1 {
+        println!("cases [--full | --bench [MEGABYTES] | --docs FILE --queries FILE [--expect FILE] [--by-score]]");
+        return 2;
+    } else {
+        edges::all(&mut t);
+        random::all(&mut t);
+    }
+    if t.fails == 0 {
+        println!("\nPASS --- {} cases", t.passes);
+        0
+    } else {
+        println!("\nFAIL --- {} cases failed, {} passed", t.fails, t.passes);
+        1
+    }
 }

@@ -1,0 +1,80 @@
+//! Filters for the tests, and the same choice again for the model.
+
+use rattle_search::{Everything, Filter, Hit, Index, Want};
+use std::vec::Vec;
+
+#[derive(Drop, Clone, Copy)]
+struct Nothing;
+
+impl Filter for Nothing {
+    ghost keeps = { λ _ _. false };
+
+    #[total]
+    fn keep(&self, _id: u64) -> bool {
+        false
+    }
+}
+
+#[derive(Drop, Clone, Copy)]
+struct Below {
+    limit: u64,
+}
+
+impl Filter for Below {
+    ghost keeps = { λ self id. ltb id self.limit };
+
+    #[total]
+    fn keep(&self, id: u64) -> bool {
+        id < self.limit
+    }
+}
+
+/// The ids whose remainder by 64 is a bit of `bits`, so any set of small ids.
+#[derive(Drop, Clone, Copy)]
+struct Picked {
+    bits: u64,
+}
+
+impl Filter for Picked {
+    ghost keeps = { λ self id. eqb (self.bits / 2 ^ (id % 64) % 2) 1 };
+
+    #[total]
+    fn keep(&self, id: u64) -> bool {
+        (self.bits >> (id % 64)) % 2 == 1
+    }
+}
+
+#[derive(Drop, Clone, Copy)]
+pub enum Sieve {
+    Everything,
+    Nothing,
+    Below(u64),
+    Picked(u64),
+}
+
+impl Sieve {
+    /// Worked out apart from the filters above.
+    pub fn allows(&self, id: u64) -> bool {
+        match *self {
+            Sieve::Everything => true,
+            Sieve::Nothing => false,
+            Sieve::Below(limit) => !(id >= limit),
+            Sieve::Picked(bits) => {
+                let mut left = bits;
+                for _ in 0..(id & 63) {
+                    left = left / 2;
+                }
+                left & 1 != 0
+            }
+        }
+    }
+
+    pub fn search(&self, index: &Index, query: &Vec<Want>, k: usize, all_first: bool) -> Vec<Hit> {
+        match *self {
+            Sieve::Everything => index.search(query.as_slice(), k, &Everything, all_first),
+            Sieve::Nothing => index.search(query.as_slice(), k, &Nothing, all_first),
+            Sieve::Below(limit) => index.search(query.as_slice(), k, &Below { limit }, all_first),
+            Sieve::Picked(bits) => index.search(query.as_slice(), k, &Picked { bits }, all_first),
+        }
+    }
+}

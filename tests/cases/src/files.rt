@@ -1,0 +1,238 @@
+//! Documents, queries and expected results as text.
+//!
+//! Documents: one a line, as `id<TAB>field:term field:term ...`. The field is
+//! a number, from 0. A term is anything without white space, and may be empty.
+//! Lines that start with `#` set up the index and come first:
+//!
+//!     # fields: 3/3 3/3 2/2 1/1      weight/length of each field
+//!     # ranking: 1200 750            k1 and b, in thousandths (this is the default)
+//!
+//! Queries: one a line, as `k<TAB>term ?term ...`. A plain term is required
+//! and `?term` only helps. All lines that aren't empty count, in order.
+//!
+//! Expected: line N has the ids that query N finds, best first, with spaces
+//! between them. An empty line expects nothing.
+
+use std::fs;
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_search::{Everything, Field, Hit, Index, Term, Want};
+
+fn split_once<'a>(text: &'a str, at: char) -> Option<(&'a str, &'a str)> {
+    let mut parts = text.splitn(2, at);
+    let first = parts.next()?;
+    let second = parts.next()?;
+    Some((first, second))
+}
+
+fn number<'a>(text: &'a str) -> Option<u32> {
+    match text.parse::<u32>() {
+        Ok(n) => Some(n),
+        Err(_) => None,
+    }
+}
+
+pub fn parse_fields(text: &str) -> Option<Vec<Field>> {
+    let mut fields: Vec<Field> = Vec::new();
+    for part in text.split(' ') {
+        if !part.is_empty() {
+            let (weight, length) = split_once(part, '/')?;
+            fields.push(Field { weight: number(weight)?, length: number(length)? });
+        }
+    }
+    Some(fields)
+}
+
+pub fn parse_terms(text: &str) -> Option<Vec<Term>> {
+    let mut terms: Vec<Term> = Vec::new();
+    for part in text.split(' ') {
+        if !part.is_empty() {
+            let (field, term) = split_once(part, ':')?;
+            match field.parse::<u8>() {
+                Ok(field) => terms.push(Term { text: String::from(term), field }),
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(terms)
+}
+
+pub fn parse_wants(text: &str) -> Vec<Want> {
+    let mut wants: Vec<Want> = Vec::new();
+    for part in text.split(' ') {
+        if !part.is_empty() {
+            match part.strip_prefix('?') {
+                Some(term) => wants.push(Want { text: String::from(term), required: false }),
+                None => wants.push(Want { text: String::from(part), required: true }),
+            }
+        }
+    }
+    wants
+}
+
+pub fn parse_queries(text: &str) -> Option<Vec<(usize, Vec<Want>)>> {
+    let mut queries: Vec<(usize, Vec<Want>)> = Vec::new();
+    for line in text.split('\n') {
+        if !line.is_empty() {
+            let (k, terms) = split_once(line, '\t')?;
+            match k.parse::<usize>() {
+                Ok(k) => queries.push((k, parse_wants(terms))),
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(queries)
+}
+
+/// An index with a file's documents, or the number of the line that is wrong.
+pub fn load(text: &str) -> Result<Index, usize> {
+    let mut fields: Vec<Field> = Vec::new();
+    fields.push(Field { weight: 1, length: 1 });
+    let mut index = Index::new(fields);
+    let (mut k1, mut b) = (1200, 750);
+    for (at, line) in text.split('\n').enumerate() {
+        let here = at.saturating_add(1);
+        if line.is_empty() {
+            continue;
+        }
+        match line.strip_prefix('#') {
+            Some(set) => {
+                let Some((name, value)) = split_once(set, ':') else {
+                    return Err(here);
+                };
+                if !index.is_empty() {
+                    return Err(here);
+                }
+                match name.trim() {
+                    "fields" => match parse_fields(value) {
+                        Some(fields) => {
+                            index = Index::new(fields);
+                            index.set_ranking(k1, b);
+                        }
+                        None => return Err(here),
+                    },
+                    "ranking" => match split_once(value.trim(), ' ') {
+                        Some((one, other)) => match (number(one), number(other)) {
+                            (Some(one), Some(other)) => {
+                                k1 = one;
+                                b = other;
+                                index.set_ranking(k1, b);
+                            }
+                            _ => return Err(here),
+                        },
+                        None => return Err(here),
+                    },
+                    _ => return Err(here),
+                }
+            }
+            None => {
+                let (id, terms) = match split_once(line, '\t') {
+                    Some((id, terms)) => (id, terms),
+                    None => (line, ""),
+                };
+                let Ok(id) = id.parse::<u64>() else {
+                    return Err(here);
+                };
+                let Some(terms) = parse_terms(terms) else {
+                    return Err(here);
+                };
+                if index.add(id, terms).is_err() {
+                    return Err(here);
+                }
+            }
+        }
+    }
+    Ok(index)
+}
+
+/// `id=score`, with a `~` after it if a required term is missing.
+pub fn show(hits: &Vec<Hit>) -> String {
+    let mut text = String::new();
+    for hit in hits.iter() {
+        if !text.is_empty() {
+            text.push_str(" ");
+        }
+        text.push_str(hit.id.to_string().as_str());
+        text.push_str("=");
+        text.push_str(hit.score.to_string().as_str());
+        if !hit.all {
+            text.push_str("~");
+        }
+    }
+    text
+}
+
+fn ids(hits: &Vec<Hit>) -> String {
+    let mut text = String::new();
+    for hit in hits.iter() {
+        if !text.is_empty() {
+            text.push_str(" ");
+        }
+        text.push_str(hit.id.to_string().as_str());
+    }
+    text
+}
+
+#[unconfined]
+fn read(path: &str) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(_) => {
+            println!("can't read {}", path);
+            None
+        }
+    }
+}
+
+/// Runs the files. 0 if all is as expected, 1 if not, 2 if a file is no good.
+#[unconfined]
+pub fn run(docs: &str, queries: &str, expect: Option<&str>, all_first: bool) -> u8 {
+    let Some(text) = read(docs) else {
+        return 2;
+    };
+    let index = match load(text.as_str()) {
+        Ok(index) => index,
+        Err(line) => {
+            println!("{} line {}: not a document, or its id or a field is no good", docs, line);
+            return 2;
+        }
+    };
+    let Some(text) = read(queries) else {
+        return 2;
+    };
+    let Some(list) = parse_queries(text.as_str()) else {
+        println!("{}: a line is not a query", queries);
+        return 2;
+    };
+    let mut expected: Vec<String> = Vec::new();
+    if let Some(path) = expect {
+        let Some(text) = read(path) else {
+            return 2;
+        };
+        for line in text.split('\n') {
+            expected.push(String::from(line.trim()));
+        }
+    }
+    println!("{} documents, {} terms, {} queries", index.len(), index.terms(), list.len());
+    let mut wrong: usize = 0;
+    for (at, entry) in list.iter().enumerate() {
+        let (k, wants) = (entry.0, &entry.1);
+        let hits = index.search(wants.as_slice(), k, &Everything, all_first);
+        println!("{}\t{}", at.saturating_add(1), show(&hits));
+        if expect.is_some() {
+            let want = match expected.get(at) {
+                Some(line) => line.as_str(),
+                None => "",
+            };
+            if ids(&hits).as_str() != want {
+                println!("  MISMATCH: expected {}", want);
+                wrong = wrong.saturating_add(1);
+            }
+        }
+    }
+    if expect.is_some() {
+        println!("{} of {} queries differ", wrong, list.len());
+    }
+    if wrong == 0 { 0 } else { 1 }
+}
