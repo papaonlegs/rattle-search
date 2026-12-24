@@ -180,7 +180,7 @@ abbrev pub Found :
 Found keeps slots terms query hit =
     (slot : ℕ) × (slot_for hit.id slots ≡ some slot) × Holds terms query slot × (keeps hit.id ≡ true)
 
--- ---- That nothing is missed
+-- ---- That the result is the best of all that match
 
 -- A hit has its due among the best `k`: it is one of them, or they are `k` and it is better than
 -- none of them.
@@ -189,15 +189,34 @@ Among all_first k hit best =
     In hit best
     ⊎ ((length best ≡ k) × Each (λ (other : Hit). better all_first hit other ≡ false) best)
 
--- Every id that is indexed, that the filter keeps, and for whose document a term of the query has
--- a posting, has a hit with its due in the result.
-abbrev pub Complete :
+-- The hits of a query before the best are chosen: one for every id that is indexed, that the
+-- filter keeps and for whose document a term of the query has a posting, and none other. Their ids
+-- rise, so no id has two.
+abbrev pub Candidates :
+    (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ)) (query : List Want)
+    → List Hit
+    → Type 0
+Candidates keeps slots terms query hits =
+    Climbing hits
+    × Each (Found keeps slots terms query) hits
+    × ((id slot : ℕ)
+      → slot_for id slots ≡ some slot
+      → keeps id ≡ true
+      → Holds terms query slot
+      → (hit : Hit) × (hit.id ≡ id) × In hit hits)
+
+-- `result` is the best `k` of `hits`: each of its hits is one of them, and each of them has its
+-- due in it.
+abbrev pub Best : (all_first : Bool) (k : ℕ) (hits result : List Hit) → Type 0
+Best all_first k hits result =
+    Each (λ (hit : Hit). In hit hits) result × Each (λ (hit : Hit). Among all_first k hit result) hits
+
+-- A search's result is the best `k` of the query's candidates.
+abbrev pub Chosen :
     (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ))
     (terms : List (List ℕ × List ℕ)) (query : List Want) (result : List Hit)
     → Type 0
-Complete all_first k keeps slots terms query result =
-    (id slot : ℕ)
-    → slot_for id slots ≡ some slot
-    → keeps id ≡ true
-    → Holds terms query slot
-    → (hit : Hit) × (hit.id ≡ id) × Among all_first k hit result
+Chosen all_first k keeps slots terms query result =
+    (candidates : List Hit)
+    × Candidates keeps slots terms query candidates
+    × Best all_first k candidates result

@@ -10,7 +10,7 @@ from Rattle.rattle_search.crate.proofs.Found use
     indexed-inserted, length-zero, others-removed
 from Rattle.rattle_search.crate.proofs.Inside use
     inside-inserted-to, inside-more, inside-removed-to, inside-same
-from Rattle.rattle_search.crate.proofs.Missed use search-complete
+from Rattle.rattle_search.crate.proofs.Missed use search-chosen
 from Rattle.rattle_search.crate.proofs.Search use search-facts
 from Rattle.rattle_search.specs use
     Climbing, Inside, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked, marked_all,
@@ -225,12 +225,13 @@ impl-Index-search-returns-clause-found g known =
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).3
 
-pub impl-Index-search-returns-clause-none_missed : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-search-returns-clause-none_missed-goal {𝓁}
-impl-Index-search-returns-clause-none_missed g known =
-    search-complete known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
+pub impl-Index-search-returns-clause-best : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → needs.impl-Index-search-returns-clause-best-goal {𝓁}
+impl-Index-search-returns-clause-best g known =
+    search-chosen known.args.all_first known.args.k (g.F-Filter.keeps known.args.filter.now)
       known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
       (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
+      known.candidates-candidates.ensures.value.1 known.candidates-candidates.ensures.value.2
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)
       known.ranges.self-invariant.inside

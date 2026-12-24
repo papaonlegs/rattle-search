@@ -13,6 +13,22 @@ from std.List use List
 from std.Option use some
 from std.Path use subst, sym, ◌≡◌
 
+-- Every hit that is gathered is indexed, kept by the filter, and holds a term of the query.
+pub gathered-found :
+    (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ)) (query : List Want)
+    (needed n : ℕ) (cells : List Cell)
+    → hits cells ≡ marked_all terms (blanks n) query
+    → Ascending slots
+    → Each (Found keeps slots terms query) (gathered keeps needed cells slots)
+gathered-found keeps slots terms query needed n cells tallied ascends =
+    each-implies (Seen keeps cells slots) (Found keeps slots terms query)
+      (λ hit seen.
+        (seen.0, at-lookup slots ascends hit.id seen.0 seen.1,
+         found-holds terms n query seen.0
+           (subst (λ flags. get_elem? flags seen.0 ≡ some true) tallied seen.2),
+         seen.3))
+      (gathered keeps needed cells slots) (gathered-seen keeps needed cells slots)
+
 pub search-facts :
     (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ))
     (query : List Want) (needed n : ℕ) (cells : List Cell) (candidates result : List Hit)
@@ -32,10 +48,4 @@ search-facts all_first k keeps slots terms query needed n cells candidates resul
        top-distinct all_first k candidates climbing,
        top-each (Found keeps slots terms query) all_first k candidates
          (subst (λ list. Each (Found keeps slots terms query) list) (sym are)
-           (each-implies (Seen keeps cells slots) (Found keeps slots terms query)
-             (λ hit seen.
-               (seen.0, at-lookup slots ascends hit.id seen.0 seen.1,
-                found-holds terms n query seen.0
-                  (subst (λ flags. get_elem? flags seen.0 ≡ some true) tallied seen.2),
-                seen.3))
-             (gathered keeps needed cells slots) (gathered-seen keeps needed cells slots))))
+           (gathered-found keeps slots terms query needed n cells tallied ascends)))

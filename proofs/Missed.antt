@@ -4,12 +4,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.rattle_search.crate.proofs.Found use At, found-after, found-yes, lookup-at
 from Rattle.rattle_search.crate.proofs.Inside use at-inside
+from Rattle.rattle_search.crate.proofs.Search use gathered-found
 from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies, each-reverse
 from Rattle.rattle_search.crate.proofs.Order use
     better-asym, better-pass, each-put, length-placed, placed-put
-from Rattle.rattle_search.crate.proofs.Top use rising-kept, short-kept
+from Rattle.rattle_search.crate.proofs.Top use rising-kept, short-kept, top-each
 from Rattle.rattle_search.specs use
-    Among, Complete, Each, Holds, In, Inside, Names, Rising, better, blanks, found, gathered, hits, kept,
+    Among, Ascending, Chosen, Climbing, Each, Found, Holds, In, Inside, Names, Rising, better, blanks, found, gathered, hits, kept,
     kept_all, last_k, marked, marked_all, postings, put, slot_of, top
 from Rattle.rattle_search.types use Cell, Hit, Want
 from native.Bool use
@@ -364,22 +365,42 @@ among-top all_first k hits hit is =
 
 -- ---- A search
 
-pub search-complete :
+each-in : (list : List Hit) → Each (λ (hit : Hit). In hit list) list
+each-in [] = tt
+each-in (first ∷ rest) =
+    (inl refl,
+     each-implies (λ (hit : Hit). In hit rest) (λ (hit : Hit). In hit (first ∷ rest)) (λ hit is. inr is) rest
+       (each-in rest))
+
+each-of-in : (P : Hit → Type 0) (list : List Hit) → ((hit : Hit) → In hit list → P hit) → Each P list
+each-of-in P [] _ = tt
+each-of-in P (first ∷ rest) all = (all first (inl refl), each-of-in P rest (λ hit is. all hit (inr is)))
+
+pub search-chosen :
     (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ)) (terms : List (List ℕ × List ℕ))
     (query : List Want) (needed n : ℕ) (cells : List Cell) (candidates result : List Hit)
     → hits cells ≡ marked_all terms (blanks n) query
     → candidates ≡ gathered keeps needed cells slots
+    → Climbing candidates
+    → Ascending slots
     → result ≡ top all_first k candidates
     → Inside slots n
-    → Complete all_first k keeps slots terms query result
-search-complete all_first k keeps slots terms query needed n cells candidates result tallied are is all_inside =
-    λ id slot is_at kept held.
-      let at = lookup-at slots id slot is_at in
-      let inside = at-inside slots n id slot all_inside at in
-      let flag : get_elem? (hits cells) slot ≡ some true =
-        subst (λ flags. get_elem? flags slot ≡ some true) (sym tallied)
-          (held-found terms n query slot held inside) in
-      let has = gathered-has keeps needed cells slots id slot at flag kept in
-      (has.0, has.1,
-       subst (λ list. Among all_first k has.0 list) (sym is)
-         (among-top all_first k candidates has.0 (subst (λ list. In has.0 list) (sym are) has.2)))
+    → Chosen all_first k keeps slots terms query result
+search-chosen all_first k keeps slots terms query needed n cells candidates result tallied are climbing ascends is all_inside =
+    (candidates,
+     (climbing,
+      subst (λ list. Each (Found keeps slots terms query) list) (sym are)
+        (gathered-found keeps slots terms query needed n cells tallied ascends),
+      λ id slot is_at kept held.
+        let at = lookup-at slots id slot is_at in
+        let inside = at-inside slots n id slot all_inside at in
+        let flag : get_elem? (hits cells) slot ≡ some true =
+          subst (λ flags. get_elem? flags slot ≡ some true) (sym tallied)
+            (held-found terms n query slot held inside) in
+        let has = gathered-has keeps needed cells slots id slot at flag kept in
+        (has.0, has.1, subst (λ list. In has.0 list) (sym are) has.2)),
+     (subst (λ list. Each (λ (hit : Hit). In hit candidates) list) (sym is)
+        (top-each (λ (hit : Hit). In hit candidates) all_first k candidates (each-in candidates)),
+      subst (λ list. Each (λ (hit : Hit). Among all_first k hit list) candidates) (sym is)
+        (each-of-in (λ (hit : Hit). Among all_first k hit (top all_first k candidates)) candidates
+          (λ hit is_in. among-top all_first k candidates hit is_in))))

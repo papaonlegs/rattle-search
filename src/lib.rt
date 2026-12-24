@@ -588,9 +588,8 @@ impl Index {
         ensures found {
             specs.Each (specs.Found (F-Filter.keeps filter.now) self.now.slots self.now.terms query.now) result
         }
-        ensures none_missed {
-            specs.Complete all_first k (F-Filter.keeps filter.now) self.now.slots self.now.terms query.now
-              result
+        ensures best {
+            specs.Chosen all_first k (F-Filter.keeps filter.now) self.now.slots self.now.terms query.now result
         }
     {
         let (cells, needed) = self.tally(query);
