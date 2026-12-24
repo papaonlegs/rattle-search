@@ -56,12 +56,12 @@ Climbing = Pairs (λ (one other : Hit). one.id < other.id)
 
 -- ---- Keeping the best k, with the worst first
 
--- `hit` put before the first hit that is better than it.
+-- `hit` put before the first hit that is better than it. The proofs go by this one, and `placed`
+-- below, which is how the code does it, is the same list.
 abbrev pub put : (all_first : Bool) (hit : Hit) → List Hit → List Hit
 put all_first hit [] = hit ∷ []
 put all_first hit (first ∷ rest) =
     cond (better all_first first hit) (hit ∷ first ∷ rest) (first ∷ put all_first hit rest)
-
 
 -- How many hits at the front are not better than `hit`.
 abbrev pub ahead : (all_first : Bool) (hit : Hit) → List Hit → ℕ
