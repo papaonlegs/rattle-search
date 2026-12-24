@@ -52,9 +52,11 @@ As they came out (the README has them in full):
 
 1. `length result <= k`; `Sorted result`; ids distinct; every hit is
    indexed, passes the filter, and has a posting under a query term.
-2. Nothing missed: every indexed id that passes the filter and has a posting
-   under a query term has a hit in the result, or the result has `k` hits and
-   that hit is better than none of them.
+2. The best `k`: there is one list of candidates, with one hit for every
+   indexed id that passes the filter and has a posting under a query term and
+   none other; each has the score and the `all` that the tally gives its
+   document, where the tally is a function in `specs/`; and the result is the
+   best `k` of that list.
 3. `remove`: the id is no longer indexed (so by 1 in no later result) and
    every other id keeps its slot. The full "as if never added" is tested
    against a naive model; proving it needs the whole representation invariant.
@@ -68,7 +70,8 @@ As they came out (the README has them in full):
   induction in `proofs/`, and applied at `search`'s return.
 - Filters are a trait with a ghost member `keeps : Self -> id -> Bool`, so the
   contract can say "passes the filter".
-- Scores are not specified in contracts, only tested against the formula.
+- Scores are specified by mirror too: `specs.tallied` is the tally, down to the
+  logarithm. That the formula is BM25 is tested, and read.
 
 ## What could fail
 

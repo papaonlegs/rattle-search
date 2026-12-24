@@ -460,6 +460,15 @@ fn removal(t: &mut Tally) {
     it.ask(&query);
     it.ask(&parse_wants("b ?a"));
     t.check(it.is_right(), "and an id can come back with other terms");
+    // 31 documents are in the index now, in a table of 41 slots.
+    it.add(200, terms("0:a 0:solo"));
+    it.remove(200);
+    for id in 10..16 {
+        it.remove(id as u64);
+    }
+    t.check(it.index.term_count() == 3, "later, 7 dead of the 32 slots in use is not yet a quarter");
+    it.remove(16);
+    t.check(it.index.term_count() == 2 && it.is_right(), "but 8 of 32 is, though the table has 41 slots");
 }
 
 /// The most documents there can be. Not part of the usual run: it takes a

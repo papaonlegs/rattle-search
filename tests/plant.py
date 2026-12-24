@@ -42,7 +42,7 @@ BUGS = [
      "list.retain(|posting| is_live(docs, *posting));", "list.retain(|posting| is_live(docs, *posting) || true);"),
     ("sweep keeps terms with no postings",
      "if list.is_empty() {", "if false {"),
-    ("sweep is put off to an eighth",
+    ("sweep comes at an eighth",
      "if self.dead.len().saturating_mul(4) >= self.dead.len().saturating_add(self.slots.len()) {",
      "if self.dead.len().saturating_mul(8) >= self.dead.len().saturating_add(self.slots.len()) {"),
     ("replace doesn't take the old one out",
@@ -50,11 +50,25 @@ BUGS = [
     ("the filter is ignored",
      "if cell.hit && filter.keep(*id) {", "if cell.hit && (filter.keep(*id) || true) {"),
     ("a term twice in the query counts twice",
-     "if other.text.as_str() == want.text.as_str() {", "if other.text.as_str() == want.text.as_str() && false {"),
+     "let first = !is_named(query, want.text.as_str(), at);", "let first = true;"),
     ("a helping term is taken as required",
      "if want.required && want.text.as_str() == text {", "if want.text.as_str() == text {"),
     ("one hit too few",
      "if best.len() > k {", "if best.len() >= k {"),
+    ("the worst k are kept, not the best",
+     """    if at == 0 && best.len() >= k {
+        return;
+    }
+    best.insert(at, hit);
+    if best.len() > k {
+        best.remove(0);
+    }
+""",
+     """    best.insert(at, hit);
+    if best.len() > k {
+        best.pop();
+    }
+"""),
     ("explain wants the helping terms too",
      "if required && part.count == 0 {", "if part.count == 0 {"),
 ]

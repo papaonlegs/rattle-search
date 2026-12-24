@@ -7,15 +7,20 @@ whole numbers, `add`, `remove`, `replace`, `search` with a filter, and `explain`
 It does not split text. You give it terms, as strings, and it never looks
 inside one. It has no dependency but Rattle's `std`, and it does no IO.
 
-> **Status: experimental.** The library is proved total, and `search` carries
-> five proved statements about its result, one of them that nothing is missed. That the scores are BM25 is tested,
-> not proved. Nobody outside has reviewed it.
+> **Status: experimental.** The library is proved total, and `search` is proved
+> to return the best `k`, in order, of the documents that match, each with the
+> score that a written-out function of the index's tables gives it. That those
+> tables hold what was added, and that the function is BM25, is tested, not
+> proved. Nobody outside has reviewed it.
 
 ## Use
 
 ```starlark
 bazel_dep(name = "rattle_search", version = "0.1.0")
 ```
+
+It comes from the Rattle registry and needs a Rattle checkout: the two lines
+for that are under [Building](#building).
 
 ```rattle
 use rattle_search::{Everything, Field, Index, Term, Want};
@@ -62,6 +67,17 @@ impl Filter for Below {
 ```
 
 `Everything` lets every document through.
+
+Also there: `len`, `is_empty`, `contains(id)`, `set_ranking(k1, b)`, `sweep`,
+and two views of the terms. `vocabulary()` gives the terms that at least one
+document in the index has, in the order of their bytes: what to choose from
+when a query matches nothing and you want to offer the nearest words. It walks
+every posting of the index, so keep what it gives if you ask often.
+`term_count()` is how many terms have postings, and until the next sweep that
+counts the terms that only removed documents have.
+
+`log2` and `rarity` are public so that the tests can reach them. Their values
+may change in a later version; don't build on them.
 
 ## Ranking
 
@@ -122,16 +138,43 @@ marks nothing, an entry of the table whose slot is past the tally gives no hit
 no entry changes no length, and `add` whose new slot has no entry gives
 `Refused::Full` after its postings went in.
 
-`search` keeps its best `k` in a sorted list, so it costs the matching
-documents times `k` at worst. That is meant for a `k` in the tens.
+The library builds for x86-64 Linux only, as its `targets` line says.
+
+## What things cost
+
+A `search` does four things, and none of them is clever:
+
+- It makes one cell of 16 bytes for every slot of the table of documents, dead
+  ones included, and throws them away at the end.
+- For each different term of the query it walks the term's postings twice:
+  once to count the documents that are still there, once to score.
+- It then walks the whole table of documents, every id in the index, to pick
+  up those whose cell was marked.
+- It keeps its best `k` in a sorted list, which costs the matching documents
+  times `k` at worst. That is meant for a `k` in the tens.
+
+To know whether a term came earlier in the query, and whether it is required
+anywhere in it, each term is compared with the others: the cost grows with the
+square of the query's length. Ten terms are at most 150 comparisons of strings
+and ten thousand are 150 million, so cap the queries you take from outside.
+
+`add` sorts the document's terms, and looks each different one up among the
+terms of the index. `remove` costs a look-up, and now and then a sweep: see
+below.
 
 ## Removing
 
 `remove` takes the id out of the table of documents, lowers the count and the
 total length, and marks the slot dead. How many documents hold a term is counted
 from the live ones at each search, so counts, lengths and rarity are right at
-once. The dead postings are swept out in one pass over the index when a quarter
-of the slots are dead, or when you call `sweep`.
+once. The dead postings are swept out when a quarter of the slots in use are
+dead (the dead ones against the dead and the live together, however many slots
+the table once had), or when you call `sweep`.
+
+A sweep is one pass over every posting of the index: 3.5 ms for the 8 MiB
+of notes below. So a `remove` is a look-up, and removing a quarter of the
+documents costs one sweep on top. Until it comes, a search still makes a cell
+for each dead slot and steps over its postings.
 
 ## What is proved
 
@@ -144,23 +187,55 @@ memory is outside that.
 
 **Five statements about `search`**, as `ensures` clauses on the public function
 in `src/lib.rt`. What they speak of is defined in `specs/Lib.antt`, which is
-200 lines and is the thing to read.
+400 lines and is the thing to read.
 
 | clause | in one sentence | what it does not say |
 |---|---|---|
 | `at_most` | The result has at most `k` hits. | |
-| `sorted` | No hit is better than one before it, by the order above. | That a score is BM25: the order is by whatever score the hit carries. |
+| `sorted` | No hit is better than one before it, by the order above. | |
 | `distinct` | No two hits have one id. | |
-| `found` | Every hit's id is indexed (`contains` would say so), the filter keeps it, and a term of the query has a posting for its document. | That the posting was put there by `add` for that document: no invariant ties the posting lists to the calls that built them. A helping term counts as a term of the query. |
-| `none_missed` | For every indexed id that the filter keeps and for whose document a term of the query has a posting, a hit with that id is in the result, or the result has `k` hits and that hit is better than none of them. | Which score the hit has. |
+| `found` | Every hit's id is indexed (`contains` would say so), the filter keeps it, and a term of the query has a posting for its document. | That the posting was put there by `add` for that document. A helping term counts as a term of the query. |
+| `best` | There is one list of candidates, and the result is its best `k`. | See below. |
 
-`found` returns nothing wrong; `none_missed` is why returning nothing would not
-pass.
+`best` in full. There is a list of hits, the candidates, such that:
+
+1. **Who is in it.** It has a hit for every indexed id that the filter keeps
+   and for whose document a term of the query has a posting, and no other hit,
+   and its ids rise, so it has one hit for each.
+2. **What they score.** Each candidate's `score` and `all` are the ones that
+   the tally gives its document. The tally is `specs.tallied` and
+   `specs.needed`: functions of the query, the posting lists, the table of
+   lengths, the total length, the number of documents, `k1` and `b`, written out
+   down to the logarithm (`specs.logarithm`, `rarity`, `share`). For each
+   different term of the query, in order, each posting of the term adds its
+   share to its document's score, and the score stops at `u64::MAX`. `all` is
+   true when the required terms' postings for the document are at least as many
+   as the different required terms of the query.
+3. **Which are returned.** Every hit of the result is a candidate. Every
+   candidate is in the result, or the result has `k` hits and the candidate is
+   better than none of them.
+
+With `sorted` and `distinct` that pins the result down: the `k` best candidates,
+best first. A search that returned the worst `k`, or `k` hits with made-up
+scores, would not pass.
+
+What `best` does not say:
+
+- That the tables are right. The tally is a function of the posting lists, the
+  lengths and the total as they are in the index. No invariant says that they
+  are those of the documents that were added and not removed. The tests say
+  so, against a model.
+- That the function is BM25. It is the whole-number formula above, and reading
+  `specs/Lib.antt` is how you check that. The tests compare it with exact
+  fractions and with the textbook formula in floats.
+- That `all` means "has every required term". It counts postings, which is the
+  same thing if no posting list names a document twice. `add` writes one
+  posting per term and document, and that is tested, not proved.
 
 **Four about the table of documents:**
 
 - An invariant of `Index`, kept by every function: each indexed document's
-  slot is one of the slots. `none_missed` needs it.
+  slot is one of the slots. `best` needs it.
 
 - `contains(id)` is the look-up of `id` in that table (`specs.indexed`).
 - `add`: if it returns `Ok`, the id is indexed.
@@ -170,21 +245,31 @@ pass.
 
 **Not proved**, and tested instead:
 
-- that the scores are BM25 as written above;
-- that after `remove` the index answers as if the document had never been added
-  (the statement above is only about the id);
-- that `replace` is `remove` and `add`, that `explain` agrees with `search`, and
-  everything about `sweep` but that it leaves the table of documents alone.
+- that the posting lists, the lengths and the total are those of the documents
+  in the index, and with that, that after `remove` the index answers as if the
+  document had never been added (the statement above is only about the id);
+- that the tally's formula is BM25 as written above;
+- that `replace` is `remove` and `add`, that `explain` agrees with `search`,
+  what `vocabulary` and `term_count` give, and everything about `sweep` but
+  that it leaves the table of documents alone.
 
 How the proofs go: each loop mirrors a small function of lists in
-`specs/Lib.antt` (`kept`, `marked`, `gathered`), a loop invariant in
+`specs/Lib.antt` (`kept`, `marked`, `marked_cells`, `tallied_from`, `gathered`,
+`shifted` and `squared` for the logarithm), a loop invariant in
 `proofs/Invariants.antt` says so, and the statements are then facts about those
-functions, proved by induction in `proofs/Order.antt`, `Top.antt`, `Found.antt`
-`Missed.antt` and `Inside.antt`. About 1,600 lines of proof for 680 of code.
+functions, proved by induction in `proofs/Order.antt`, `Top.antt`, `Found.antt`,
+`Missed.antt`, `Inside.antt` and `Score.antt`. About 2,300 lines of proof
+for 740 of code and 400 of specification.
+
+Two things follow from proving by mirror, and you should know them. The part of
+the specification that says what a score is has the same shape as the code, so
+it shows that the code computes that function, and it is for you to read the
+function. And a bug planted in the arithmetic now stops the build, because the
+code no longer matches, before any test runs.
 
 ## What is tested
 
-`tests/cases` is a program in plain Rattle that checks itself: 118 cases.
+`tests/cases` is a program in plain Rattle that checks itself: 122 cases.
 
 - Scores against exact fractions from a separate script (`tests/expected.py`),
   against a slow model with its own arithmetic, exactly, and against the
@@ -197,11 +282,16 @@ functions, proved by induction in `proofs/Order.antt`, `Top.antt`, `Found.antt`
   there, counts past 255, and with `--full` an index at its 16,777,216
   documents.
 
-`sh tests/plant.sh` puts 22 bugs into `src/lib.rt` one at a time and checks
-that each is noticed. All 22 are: five stop the build, because a contract no
-longer holds (a hit too few, the filter ignored, ties the other way round,
-`all_first` ignored, `>` for `>=` in "has every required term"), and the tests
-catch the other 17. Before the contracts were written the tests caught all 22.
+`sh tests/plant.sh` puts 23 bugs into `src/lib.rt` one at a time and checks
+that each is noticed. All 23 are. Thirteen stop the build, because a contract no
+longer holds: the worst `k` kept in place of the best, a hit too few, the filter
+ignored, ties the other way round, `all_first` ignored, `>` for `>=` in "has
+every required term", a term that is twice in the query counted twice, a
+helping term taken as required, and five in the arithmetic of a score. The
+tests catch the other ten, which are in `add`, `remove`, `replace`, `sweep`,
+`set_ranking` and `explain`, where nothing is proved but the table of
+documents. A bug that stops the build never reaches the tests; before the
+contracts were written, the tests alone caught the 22 that there were then.
 
 The program also reads documents, queries and expected ids from files, for a
 comparison with another engine: see `tests/README.md`.
@@ -216,19 +306,22 @@ comparison with another engine: see `tests/README.md`.
 ## Speed and memory
 
 Made-up notes with words as common as in English text, one thread, one run, on
-a DigitalOcean `s-4vcpu-8gb` droplet (shared vCPUs, 8 GB), `cases --bench N`:
+a Google Cloud `n4-standard-8` machine (8 vCPUs, 32 GB), `cases --bench N`:
 
-| notes | documents | words | build | search, k = 10: median / 95% / most | index |
-|---|---|---|---|---|---|
-| 1 MiB | 1,317 | 196 k | 0.08 s | 0.05 / 0.13 / 0.19 ms | 5.3 MiB |
-| 4 MiB | 5,257 | 781 k | 0.30 s | 0.20 / 0.50 / 0.81 ms | 9.2 MiB |
-| 8 MiB | 10,490 | 1.56 M | 0.69 s | 0.43 / 1.02 / 1.99 ms | 12.2 MiB |
+| notes | documents | words | build | search, k = 10: median / 95% / most | index | one sweep |
+|---|---|---|---|---|---|---|
+| 1 MiB | 1,317 | 196 k | 0.05 s | 0.03 / 0.06 / 0.09 ms | 5.3 MiB | 0.6 ms |
+| 4 MiB | 5,257 | 781 k | 0.20 s | 0.10 / 0.22 / 0.36 ms | 9.2 MiB | 2.3 ms |
+| 8 MiB | 10,490 | 1.56 M | 0.40 s | 0.20 / 0.43 / 0.69 ms | 12.2 MiB | 3.5 ms |
 
-A second run of the 8 MiB gave 0.53 / 1.22 / 2.28 ms: the machine is shared.
+A second run of the 8 MiB gave 0.20 / 0.44 / 0.70 ms. An earlier version, on a
+shared 4-vCPU machine, took about twice as long for each of these.
 
-The index is what the process grew by while building it. A posting is four
-bytes: 24 bits of slot and 8 of count. Removing 1,000 documents of the 8 MiB
-takes 0.09 ms, and adding them again 70 ms.
+"Build" is from the text to the index, with splitting the text into terms. The
+index is what the process grew by while building it. A posting is four bytes:
+24 bits of slot and 8 of count. Removing 1,000 documents of the 8 MiB takes
+0.07 ms, since that is not yet a quarter, and adding them again 35 ms. Removing
+1,000 of the 1 MiB's 1,317 takes 4.4 ms, because it sweeps on the way.
 
 ## Layout
 
@@ -240,6 +333,20 @@ proofs/*.antt            the proofs
 tests/cases/             the test program
 tests/plant.sh           the planted bugs
 ```
+
+## Building
+
+The module depends on `rattle` alone. Point it at a bootstrapped Rattle checkout,
+for example with `--override_module=rattle=/path/to/rattle/rattle` or a
+`local_path_override` in your root module, and include the registry:
+
+```
+common --registry=https://rattle-registry-261221.web.app
+common --registry=https://bcr.bazel.build
+```
+
+`bazel build //...` builds the library and the test program and checks every
+proof. It builds for x86-64 Linux only.
 
 ## Licence
 
