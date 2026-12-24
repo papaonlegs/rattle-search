@@ -282,7 +282,9 @@ impl Index {
         self.slots.is_empty()
     }
 
-    pub fn contains(&self, id: u64) -> bool {
+    pub fn contains(&self, id: u64) -> bool
+        ensures { result ≡ specs.indexed id self.now.slots }
+    {
         self.slots.contains_key(&id)
     }
 
@@ -380,7 +382,11 @@ impl Index {
 
     /// Takes a document out. Counts, lengths and rarity are from then on as
     /// if it had never been added. `false` if the id wasn't there.
-    pub fn remove(&mut self, id: u64) -> bool {
+    pub fn remove(&mut self, id: u64) -> bool
+        ensures { result ≡ specs.indexed id self.old.slots }
+        ensures gone { specs.indexed id self.new.slots ≡ false }
+        ensures others { specs.Others id self.old.slots self.new.slots }
+    {
         let Some(slot) = self.slots.remove(&id) else {
             return false;
         };
@@ -416,7 +422,9 @@ impl Index {
 
     /// Drops the postings of removed documents now, and frees their slots.
     /// `remove` does this by itself when a quarter of the slots are dead.
-    pub fn sweep(&mut self) {
+    pub fn sweep(&mut self)
+        ensures { (self.new.slots ≡ self.old.slots) × (self.new.docs ≡ self.old.docs) }
+    {
         let docs = &self.docs;
         let mut empty: Vec<String> = Vec::new();
         for (text, list) in self.terms.iter_mut() {
@@ -535,6 +543,7 @@ impl Index {
         ensures {
             (result ≡ specs.gathered (F-Filter.keeps filter.now) needed cells.now self.now.slots)
             × specs.Climbing result
+            × specs.Ascending self.now.slots
         }
     {
         let mut out: Vec<Hit> = Vec::new();

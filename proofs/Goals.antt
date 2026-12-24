@@ -7,7 +7,7 @@ use Rattle.rattle_search.crate.needs as needs
 from Rattle.rattle_search.crate.proofs.Order use ahead-end, ahead-more, ahead-stop, length-placed
 from Rattle.rattle_search.crate.proofs.Found use
     blanks-more, found-after, found-no, found-none, found-yes, gathered-climbing, get-past, hits-set,
-    length-zero
+    indexed-inserted, length-zero, others-removed
 from Rattle.rattle_search.crate.proofs.Missed use search-complete
 from Rattle.rattle_search.crate.proofs.Search use search-facts
 from Rattle.rattle_search.specs use
@@ -178,7 +178,8 @@ impl-Index-candidates-returns g known =
       ∙ known.loop-id.invariant.1 in
     (is,
      subst (λ list. Climbing list) (sym is)
-       (gathered-climbing keeps needed cells known.args.self.now.slots known.iter.ensures.valid.ascends))
+       (gathered-climbing keeps needed cells known.args.self.now.slots known.iter.ensures.valid.ascends),
+     known.iter.ensures.valid.ascends)
 
 -- ---- A search
 
@@ -188,7 +189,7 @@ impl-Index-search-returns-clause-at_most g known =
       known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
       (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
-      known.candidates-candidates.ensures.value.1
+      known.candidates-candidates.ensures.value.1 known.candidates-candidates.ensures.value.2
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).0
 
@@ -198,7 +199,7 @@ impl-Index-search-returns-clause-sorted g known =
       known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
       (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
-      known.candidates-candidates.ensures.value.1
+      known.candidates-candidates.ensures.value.1 known.candidates-candidates.ensures.value.2
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).1
 
@@ -208,7 +209,7 @@ impl-Index-search-returns-clause-distinct g known =
       known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
       (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
-      known.candidates-candidates.ensures.value.1
+      known.candidates-candidates.ensures.value.1 known.candidates-candidates.ensures.value.2
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).2
 
@@ -218,7 +219,7 @@ impl-Index-search-returns-clause-found g known =
       known.args.self.now.slots known.args.self.now.terms known.args.query.now known.tally-cells.result.1
       (length known.args.self.now.docs) known.tally-cells.result.0 known.candidates-candidates.result
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
-      known.candidates-candidates.ensures.value.1
+      known.candidates-candidates.ensures.value.1 known.candidates-candidates.ensures.value.2
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)).3
 
@@ -230,3 +231,23 @@ impl-Index-search-returns-clause-none_missed g known =
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)
+
+-- ---- Taking a document out
+
+pub impl-Index-remove-returns-else-remove-clause-others : needs.impl-Index-remove-returns-else-remove-clause-others-goal {𝓁}
+impl-Index-remove-returns-else-remove-clause-others known =
+    let same : known.args.self.new.slots ≡ known.borrow-remove.new = grind only known.end-self in
+    others-removed known.args.id known.args.self.old.slots known.args.self.new.slots
+      known.remove-slot.ensures.removes.1.0.0.ascends
+      (same ∙ known.remove-slot.ensures.removes.1.1)
+
+pub impl-Index-remove-returns-clause-others : needs.impl-Index-remove-returns-clause-others-goal {𝓁}
+impl-Index-remove-returns-clause-others known =
+    let same : known.args.self.new.slots ≡ known.borrow-remove.new =
+      elim known.if-saturating_mul-len.branch [
+        | inl way ↦ way.sweep.ensures.value.0
+        | inr way ↦ grind only way.end-self
+      ] in
+    others-removed known.args.id known.args.self.old.slots known.args.self.new.slots
+      known.remove-slot.ensures.removes.1.0.0.ascends
+      (same ∙ known.remove-slot.ensures.removes.1.1)

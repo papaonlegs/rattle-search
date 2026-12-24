@@ -1,21 +1,23 @@
 -- What a search finds: the slots that the query's postings name, and the hits made of them.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Traits.Cmp use Less, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp
 from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies
 from Rattle.rattle_search.specs use
-    At, Climbing, Each, Found, Holds, Names, Pairs, blank, blanks, found, gathered, hits, marked,
-    marked_all, postings, slot_of
+    Ascending, Climbing, Each, Found, Holds, Names, Others, Pairs, blank, blanks, found, gathered,
+    hits, indexed, marked, marked_all, postings, slot_for, slot_of
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
 from Rattle.rattle_search.types use Cell, Hit, Want
 use Rattle.std.specs.Collections.BTree as BTree
-from native.Bool use leb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, leb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use get_elem?, length, map-set, set
 from native.Numerals use add-one
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Slots that are found
 
@@ -141,6 +143,11 @@ found-climbing keeps needed id (some it) rest above climbing =
       (λ _. (above, climbing))
       (λ _. climbing)
 
+-- The table of documents has this id, at this slot.
+abbrev pub At : (slots : List (ℕ × ℕ)) (id slot : ℕ) → Type 0
+At [] _ _ = ⊥
+At (entry ∷ rest) id slot = ((entry.0 ≡ id) × (entry.1 ≡ slot)) ⊎ At rest id slot
+
 -- What a hit of the gathered ones is, before the query's terms are looked at.
 abbrev pub Seen : (keeps : ℕ → Bool) (cells : List Cell) (slots : List (ℕ × ℕ)) → Hit → Type 0
 Seen keeps cells slots hit =
@@ -248,3 +255,83 @@ pub hits-set : (cells new : List Cell) (slot : ℕ) (cell : Cell)
     → hits new ≡ set (hits cells) slot true
 hits-set cells new slot cell is hit =
     ap hits is ∙ map-set (λ (it : Cell). it.hit) cells slot cell ∙ ap (λ flag. set (hits cells) slot flag) hit
+
+-- ---- The table of documents as a map
+
+nat-same : (one : ℕ) → nat_cmp one one ≡ Equal
+nat-same one = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+nat-equal : (one other : ℕ) → nat_cmp one other ≡ Equal → one ≡ other
+nat-equal one other = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+nat-greater : (one other : ℕ) → nat_cmp one other ≡ Less → nat_cmp other one ≡ Greater
+nat-greater one other = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+nat-differs : (one other : ℕ) → ¬ (one ≡ other) → is_eq (nat_cmp one other) ≡ false
+nat-differs one other = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+at-below : (bound : ℕ) (rest : List (ℕ × ℕ))
+    → BTree.Each (λ (it : ℕ × ℕ). nat_cmp bound it.0 ≡ Less) rest
+    → (id slot : ℕ)
+    → At rest id slot
+    → nat_cmp bound id ≡ Less
+at-below bound [] _ id slot never = absurd never
+at-below bound (entry ∷ rest) (here, there) id slot at =
+    elim at [
+      | inl is ↦ subst (λ key. nat_cmp bound key ≡ Less) is.0 here
+      | inr later ↦ at-below bound rest there id slot later
+    ]
+
+-- An entry of the table is what a look-up of its id finds.
+pub at-lookup : (slots : List (ℕ × ℕ)) → Ascending slots → (id slot : ℕ)
+    → At slots id slot
+    → slot_for id slots ≡ some slot
+at-lookup [] _ id slot never = absurd never
+at-lookup (entry ∷ rest) (first, others) id slot at =
+    elim at [
+      | inl is ↦
+          ap (λ order. BTree.pick order none (some entry.1) (slot_for id rest))
+            (ap (λ key. nat_cmp id key) is.0 ∙ nat-same id)
+          ∙ ap some is.1
+      | inr later ↦
+          ap (λ order. BTree.pick order none (some entry.1) (slot_for id rest))
+            (nat-greater entry.0 id (at-below entry.0 rest first id slot later))
+          ∙ at-lookup rest others id slot later
+    ]
+
+lookup-at-pick : (order : Ordering) (id slot : ℕ) (entry : ℕ × ℕ) (rest : List (ℕ × ℕ))
+    → nat_cmp id entry.0 ≡ order
+    → BTree.pick order none (some entry.1) (slot_for id rest) ≡ some slot
+    → (slot_for id rest ≡ some slot → At rest id slot)
+    → At (entry ∷ rest) id slot
+lookup-at-pick Less id slot entry rest _ is _ = absurd (cc only is)
+lookup-at-pick Equal id slot entry rest same is _ = inl (sym (nat-equal id entry.0 same), cc only is)
+lookup-at-pick Greater id slot entry rest _ is later = inr (later is)
+
+-- And what a look-up finds is an entry.
+pub lookup-at : (slots : List (ℕ × ℕ)) (id slot : ℕ) → slot_for id slots ≡ some slot → At slots id slot
+lookup-at [] id slot is = absurd (cc only is)
+lookup-at (entry ∷ rest) id slot is =
+    lookup-at-pick (nat_cmp id entry.0) id slot entry rest refl is (lookup-at rest id slot)
+
+-- Taking an id out leaves the others.
+pub others-removed : (id : ℕ) (old new : List (ℕ × ℕ))
+    → Ascending old
+    → new ≡ BTree.altered (λ (key : ℕ). nat_cmp id key) none none old
+    → Others id old new
+others-removed id old new ascends is =
+    λ other differs.
+      ap (λ list. slot_for other list) is
+      ∙ lookup-removed nat_total id other old ascends
+      ∙ ap (λ test. cond test none (slot_for other old)) (nat-differs other id differs)
+
+-- An id that is put in is there.
+pub indexed-inserted : (id slot : ℕ) (old new : List (ℕ × ℕ))
+    → Ascending old
+    → new ≡ BTree.altered (λ (key : ℕ). nat_cmp id key) (some (id, slot)) (some slot) old
+    → indexed id new ≡ true
+indexed-inserted id slot old new ascends is =
+    ap (λ list. indexed id list) is
+    ∙ ap BTree.is_some
+        (lookup-inserted nat_total id slot id old ascends
+          ∙ ap (λ order. cond (is_eq order) (some slot) (slot_for id old)) (nat-same id))

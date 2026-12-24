@@ -2,13 +2,13 @@
 -- found gives a hit, and a hit has its due among the best k.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.rattle_search.crate.proofs.Found use found-after, found-yes
+from Rattle.rattle_search.crate.proofs.Found use At, found-after, found-yes, lookup-at
 from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies, each-reverse
 from Rattle.rattle_search.crate.proofs.Order use
     better-asym, better-pass, each-put, length-placed, placed-put
 from Rattle.rattle_search.crate.proofs.Top use rising-kept, short-kept
 from Rattle.rattle_search.specs use
-    Among, At, Complete, Each, Holds, In, Names, Rising, better, blanks, found, gathered, hits, kept,
+    Among, Complete, Each, Holds, In, Names, Rising, better, blanks, found, gathered, hits, kept,
     kept_all, last_k, marked, marked_all, postings, put, slot_of, top
 from Rattle.rattle_search.types use Cell, Hit, Want
 from native.Bool use
@@ -371,7 +371,8 @@ pub search-complete :
     → result ≡ top all_first k candidates
     → Complete all_first k keeps slots terms n query result
 search-complete all_first k keeps slots terms query needed n cells candidates result tallied are is =
-    λ id slot at kept held inside.
+    λ id slot is_at kept held inside.
+      let at = lookup-at slots id slot is_at in
       let flag : get_elem? (hits cells) slot ≡ some true =
         subst (λ flags. get_elem? flags slot ≡ some true) (sym tallied)
           (held-found terms n query slot held inside) in

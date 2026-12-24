@@ -1,9 +1,9 @@
 -- What the contracts of rattle_search speak of. Read this file to know what they promise.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌/◌, ◌<◌
-from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.core.specs.Traits.Cmp use nat_cmp, text_cmp
 from Rattle.rattle_search.types use Cell, Hit, Want
-from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, length, set, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
@@ -142,10 +142,21 @@ gathered keeps needed cells (entry ∷ rest) =
 
 -- ---- What a result is
 
--- The table of documents has this id, at this slot.
-abbrev pub At : (slots : List (ℕ × ℕ)) (id slot : ℕ) → Type 0
-At [] _ _ = ⊥
-At (entry ∷ rest) id slot = ((entry.0 ≡ id) × (entry.1 ≡ slot)) ⊎ At rest id slot
+-- The slot of an id that is indexed: the table of documents is a map from ids to slots.
+abbrev pub slot_for : (id : ℕ) (slots : List (ℕ × ℕ)) → Option ℕ
+slot_for id slots = lookup (λ (key : ℕ). nat_cmp id key) slots
+
+-- The id is indexed. `contains` gives this.
+abbrev pub indexed : (id : ℕ) (slots : List (ℕ × ℕ)) → Bool
+indexed id slots = is_some (slot_for id slots)
+
+-- The table's entries are in the order of their ids, as those of every map are.
+abbrev pub Ascending : List (ℕ × ℕ) → Type 0
+Ascending slots = Ascends nat_cmp slots
+
+-- Every other id has the slot that it had, or none as before.
+abbrev pub Others : (id : ℕ) (old new : List (ℕ × ℕ)) → Type 0
+Others id old new = (other : ℕ) → ¬ (other ≡ id) → slot_for other new ≡ slot_for other old
 
 -- A list of postings has one for this slot.
 abbrev pub Names : List ℕ → ℕ → Type 0
@@ -163,7 +174,7 @@ abbrev pub Found :
     → Hit
     → Type 0
 Found keeps slots terms query hit =
-    (slot : ℕ) × At slots hit.id slot × Holds terms query slot × (keeps hit.id ≡ true)
+    (slot : ℕ) × (slot_for hit.id slots ≡ some slot) × Holds terms query slot × (keeps hit.id ≡ true)
 
 -- ---- That nothing is missed
 
@@ -183,7 +194,7 @@ abbrev pub Complete :
     → Type 0
 Complete all_first k keeps slots terms documents query result =
     (id slot : ℕ)
-    → At slots id slot
+    → slot_for id slots ≡ some slot
     → keeps id ≡ true
     → Holds terms query slot
     → slot < documents
