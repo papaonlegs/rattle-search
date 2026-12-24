@@ -610,7 +610,9 @@ impl Index {
                 match self.terms.get(want.text.as_str()) {
                     Some(list) => {
                         part.having = self.having(list.as_slice());
-                        part.rarity = rarity(self.slots.len() as u64, part.having);
+                        if part.having > 0 {
+                            part.rarity = rarity(self.slots.len() as u64, part.having);
+                        }
                         part.count = Index::count_at(list.as_slice(), slot);
                         if part.count > 0 {
                             part.score = self.share(part.rarity, part.count, length);
