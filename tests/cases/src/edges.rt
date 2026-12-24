@@ -1,0 +1,530 @@
+//! One question at a time: the numbers, ties, filters, and odd inputs.
+
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_search::{Everything, Field, Hit, Index, MAX_COUNT, Refused, Term, Want, log2, rarity};
+
+use crate::files::{load, parse_fields, parse_queries, parse_terms, parse_wants, show};
+use crate::literal::CASES;
+use crate::made::Dice;
+use crate::model::{Both, real, real_log2};
+use crate::sieve::Sieve;
+use crate::tally::Tally;
+
+const ALL: usize = 0xffff_ffff_ffff_ffff;
+const TOP: u64 = 0xffff_ffff_ffff_ffff;
+
+/// These are written out in the cases, so they do parse. If one doesn't, it
+/// is empty, and its case fails.
+fn terms(text: &str) -> Vec<Term> {
+    match parse_terms(text) {
+        Some(terms) => terms,
+        None => Vec::new(),
+    }
+}
+
+fn both(fields: &str) -> Both {
+    match parse_fields(fields) {
+        Some(fields) => Both::new(fields),
+        None => Both::new(Vec::new()),
+    }
+}
+
+fn want(text: &str, required: bool) -> Want {
+    Want { text: String::from(text), required }
+}
+
+fn found(both: &Both, query: &str, k: usize, all_first: bool) -> Vec<Hit> {
+    both.index.search(parse_wants(query).as_slice(), k, &Everything, all_first)
+}
+
+/// The ids of the hits, in order.
+fn ids(hits: &Vec<Hit>) -> Vec<u64> {
+    let mut list: Vec<u64> = Vec::new();
+    for hit in hits.iter() {
+        list.push(hit.id);
+    }
+    list
+}
+
+fn are(hits: &Vec<Hit>, expected: &[u64]) -> bool {
+    ids(hits).as_slice() == expected
+}
+
+fn times(text: &str, count: u64, field: u8) -> Vec<Term> {
+    let mut terms: Vec<Term> = Vec::new();
+    for _ in 0..count {
+        terms.push(Term { text: String::from(text), field });
+    }
+    terms
+}
+
+/// Less than 2 below the real logarithm, and never above it.
+fn log_is_near(n: u64) -> bool {
+    let apart = real_log2(real(n)) * real(65536) - real(log2(n));
+    let tiny = real(1) / real(1_000_000);
+    apart > real(0) - tiny && apart < real(2)
+}
+
+#[unconfined]
+fn numbers(t: &mut Tally) {
+    println!("\nlogarithms and rarity");
+    let mut right = true;
+    for shift in 0..32 {
+        let mut n: u64 = 1;
+        for _ in 0..shift {
+            n = n.saturating_mul(2);
+        }
+        right = right && log2(n) == (shift as u64).saturating_mul(65536);
+    }
+    t.check(right, "log2 of a power of two is exact");
+    t.check(log2(0) == 0 && log2(1) == 0, "log2 of 0 and of 1 is 0");
+    t.check(log2(3) == 103872 && log2(10) == 217705 && log2(1_000_000) == 1_306_235, "log2 of 3, 10 and a million");
+    t.check(
+        log2(0x1_0000_0000) == log2(0xffff_ffff) && log2(TOP) == log2(0xffff_ffff) && log2(0xffff_ffff) == 2_097_151,
+        "log2 stops growing at 32 bits",
+    );
+    let mut near = true;
+    let mut rises = true;
+    let mut last: u64 = 0;
+    for n in 1..20_000 {
+        let n = n as u64;
+        near = near && log_is_near(n);
+        rises = rises && log2(n) >= last;
+        last = log2(n);
+    }
+    let mut dice = Dice::new(32);
+    for _ in 0..20_000 {
+        let n = dice.roll();
+        near = near && log_is_near(if n == 0 { 1 } else { n });
+    }
+    t.check(near, "log2 is less than 2/65536 below the real one, for 1 to 20,000 and 20,000 others up to 2^32");
+    t.check(rises, "log2 never falls");
+    t.check(
+        rarity(1, 1) == 27200 && rarity(3, 1) == 92736 && rarity(1000, 1000) == 48 && rarity(0, 0) == 65536,
+        "rarity of a few small numbers",
+    );
+    let mut right = true;
+    for having in 0..1000 {
+        let having = having as u64;
+        let exact = real_log2(real(1) + (real(1000) - real(having) + real(1) / real(2)) / (real(having) + real(1) / real(2)));
+        let apart = (exact * real(65536) - real(rarity(1000, having))).abs();
+        right = right && apart < real(2) && rarity(1000, having) >= rarity(1000, having.saturating_add(1));
+    }
+    t.check(right, "rarity in 1,000 documents is within 2/65536 of the real one, and falls");
+}
+
+#[unconfined]
+fn literals(t: &mut Tally) {
+    println!("\nresults worked out outside this program");
+    for case in CASES.iter() {
+        let (name, docs, query, expected) = *case;
+        let mut given = String::from("no index or no query");
+        if let Ok(index) = load(docs) {
+            if let Some(list) = parse_queries(query) {
+                if let Some(first) = list.first() {
+                    given = show(&index.search(first.1.as_slice(), first.0, &Everything, true));
+                }
+            }
+        }
+        let mut label = String::from(name);
+        label.push_str(": ");
+        label.push_str(query.replace("\t", " | ").as_str());
+        t.check(given.as_str() == expected, label.as_str());
+        if given.as_str() != expected {
+            println!("     {} and not {}", given, expected);
+        }
+    }
+}
+
+#[unconfined]
+fn order(t: &mut Tally) {
+    println!("\nties, required and helping terms, k");
+    let mut it = both("1/1");
+    for id in [90, 3, TOP, 41, 0, 7] {
+        it.add(id, terms("0:same 0:words"));
+    }
+    t.check(are(&found(&it, "same", ALL, true), &[0, 3, 7, 41, 90, TOP]), "equal scores go by the lower id");
+    t.check(are(&found(&it, "same", 2, true), &[0, 3]), "and so do the best two of them");
+    it.ask(&parse_wants("same words"));
+    t.check(it.is_right(), "and it is as in the model");
+
+    let mut it = both("1/1");
+    it.add(1, terms("0:rare 0:rare 0:rare"));
+    it.add(2, terms("0:usual 0:other 0:more 0:words 0:here 0:too"));
+    it.add(3, terms("0:usual 0:filler"));
+    it.add(4, terms("0:usual 0:filler"));
+    it.add(5, terms("0:usual 0:filler"));
+    it.add(6, terms("0:usual"));
+    let first = found(&it, "usual ?rare", ALL, true);
+    let plain = found(&it, "usual ?rare", ALL, false);
+    t.check(are(&first, &[6, 3, 4, 5, 2, 1]), "all_first: the one without the required term is last");
+    t.check(are(&plain, &[1, 6, 3, 4, 5, 2]), "without it: its high score puts it first");
+    let flag = match plain.first() {
+        Some(hit) => !hit.all,
+        None => false,
+    };
+    t.check(flag, "and its flag still says that a term is missing");
+    t.check(are(&found(&it, "usual ?rare", 1, true), &[6]) && are(&found(&it, "usual ?rare", 1, false), &[1]), "k = 1");
+    t.check(found(&it, "usual ?rare", 0, true).is_empty(), "k = 0");
+    t.check(found(&it, "usual ?rare", 6, true) == first && found(&it, "usual ?rare", 100, true) == first, "k as large as the matches, and larger");
+    let mut all = true;
+    for hit in found(&it, "?usual ?rare", ALL, true) {
+        all = all && hit.all;
+    }
+    t.check(all, "with no required term every hit has all of them");
+    let missing = found(&it, "usual nowhere", ALL, true);
+    let mut none = missing.len() == 5;
+    for hit in missing.iter() {
+        none = none && !hit.all;
+    }
+    t.check(none, "with a required term that no document has, no hit has all");
+    for text in ["usual ?rare", "?usual ?rare", "usual nowhere", "filler ?usual", "?rare filler usual"] {
+        it.ask(&parse_wants(text));
+    }
+    t.check(it.is_right(), "and all of it is as in the model");
+
+    let once = found(&it, "usual ?filler", ALL, true);
+    t.check(found(&it, "usual usual ?filler ?filler usual", ALL, true) == once, "a term of the query twice counts once");
+    let asked = found(&it, "?filler usual", ALL, true);
+    t.check(found(&it, "?filler ?usual usual", ALL, true) == asked, "a term both helping and required is required");
+    t.check(found(&it, "usual ?usual ?filler", ALL, true) == asked, "in either order");
+    let parts = match it.index.explain(parse_wants("?filler ?usual filler usual").as_slice(), 3) {
+        Some(why) => {
+            let mut right = why.parts.len() == 2;
+            for (part, text) in why.parts.iter().zip(["filler", "usual"].iter()) {
+                right = right && part.required && part.text.as_str() == *text;
+            }
+            right
+        }
+        None => false,
+    };
+    t.check(parts, "and explain has one part for each, in the query's order");
+
+    // Another matching term never takes anything away.
+    let mut rises = true;
+    let mut dice = Dice::new(77);
+    let list = ["usual", "rare", "filler", "other", "nowhere", "too"];
+    for _ in 0..200 {
+        let mut query: Vec<Want> = Vec::new();
+        for _ in 0..dice.below(4) {
+            if let Some(text) = list.get(dice.below(6) as usize) {
+                query.push(want(*text, dice.chance(50)));
+            }
+        }
+        let less = it.index.search(query.as_slice(), ALL, &Everything, false);
+        if let Some(text) = list.get(dice.below(6) as usize) {
+            query.push(want(*text, false));
+        }
+        let more = it.index.search(query.as_slice(), ALL, &Everything, false);
+        for hit in less.iter() {
+            let mut kept = false;
+            for other in more.iter() {
+                kept = kept || (other.id == hit.id && other.score >= hit.score && other.all == hit.all);
+            }
+            rises = rises && kept;
+        }
+    }
+    t.check(rises, "one more helping term never lowers a score or changes a flag");
+}
+
+#[unconfined]
+fn filters(t: &mut Tally) {
+    println!("\nfilters");
+    let mut it = both("1/1");
+    for id in 0..20 {
+        let text = if id % 3 == 0 { "0:x 0:x" } else { "0:x 0:y" };
+        it.add(id as u64, terms(text));
+    }
+    let query = parse_wants("x ?y");
+    let one = Sieve::Picked(0b1010_0000_0100_0010_0010);
+    t.check(are(&one.search(&it.index, &query, ALL, true), &[1, 5, 10, 17, 19]), "a set of ids");
+    t.check(are(&one.search(&it.index, &query, 2, true), &[1, 5]), "and the best two of them, not the two of the best that pass");
+    t.check(Sieve::Nothing.search(&it.index, &query, ALL, true).is_empty(), "one that lets nothing through");
+    t.check(are(&Sieve::Below(4).search(&it.index, &query, ALL, true), &[1, 2, 0, 3]), "ids below 4");
+    let every = found(&it, "x ?y", ALL, true);
+    let mut same = true;
+    for hit in one.search(&it.index, &query, ALL, true) {
+        same = same && every.contains(&hit);
+    }
+    t.check(same, "a filter leaves the scores as they are");
+}
+
+#[unconfined]
+fn odd(t: &mut Tally) {
+    println!("\nempty, odd and very large");
+    let mut it = both("1/1");
+    it.ask(&parse_wants("x"));
+    it.ask(&Vec::new());
+    it.explain(&parse_wants("x"), 1);
+    it.remove(1);
+    it.sweep();
+    t.check(it.is_right() && it.index.is_empty() && it.index.terms() == 0, "an empty index");
+
+    it.add(1, Vec::new());
+    it.add(2, terms("0: 0:x 0:"));
+    it.add(0, terms("0:x"));
+    it.add(TOP, terms("0:x 0:"));
+    let mut query: Vec<Want> = Vec::new();
+    t.check(it.index.search(query.as_slice(), ALL, &Everything, true).is_empty(), "an empty query finds nothing");
+    let why = it.index.explain(query.as_slice(), 2);
+    t.check(why.is_some_and(|why| why.score == 0 && why.all && why.parts.is_empty() && why.length == 3), "and explains to nothing");
+    it.explain(&query, 2);
+    query.push(want("", true));
+    let hits = it.index.search(query.as_slice(), ALL, &Everything, true);
+    t.check(are(&hits, &[2, TOP]), "the empty string is a term like others");
+    it.ask(&query);
+    query.push(want("x", false));
+    it.ask(&query);
+    for id in [0, 1, 2, 3, TOP] {
+        it.explain(&query, id);
+    }
+    t.check(it.is_right() && it.index.len() == 4, "a document with no terms, and ids 0 and 2^64 - 1, as in the model");
+    it.remove(1);
+    it.ask(&query);
+    it.remove(TOP);
+    it.ask(&query);
+    it.remove(0);
+    it.remove(2);
+    it.ask(&query);
+    t.check(it.is_right() && it.index.is_empty(), "and they can be removed");
+
+    let mut long = String::new();
+    for _ in 0..12_800 {
+        long.push_str("eightlet");
+    }
+    let mut other = long.clone();
+    other.push_str("s");
+    let mut it = both("1/1");
+    let mut uses: Vec<Term> = Vec::new();
+    uses.push(Term { text: long.clone(), field: 0 });
+    uses.push(Term { text: other.clone(), field: 0 });
+    uses.push(Term { text: long.clone(), field: 0 });
+    it.add(1, uses);
+    let mut uses: Vec<Term> = Vec::new();
+    uses.push(Term { text: other.clone(), field: 0 });
+    it.add(2, uses);
+    let mut query: Vec<Want> = Vec::new();
+    query.push(want(long.as_str(), true));
+    t.check(are(&it.index.search(query.as_slice(), ALL, &Everything, true), &[1]), "a term of 100 KB, and one that is a letter longer");
+    query.push(want(other.as_str(), true));
+    it.ask(&query);
+    it.explain(&query, 1);
+    t.check(it.is_right(), "and it is as in the model");
+
+    let mut it = both("1/1 200/2");
+    it.add(1, times("many", 100_000, 0));
+    it.add(2, times("many", 255, 0));
+    it.add(3, times("many", 254, 0));
+    it.add(4, times("many", 2, 1));
+    it.add(5, terms("0:few"));
+    let query = parse_wants("many ?few");
+    let why = it.index.explain(query.as_slice(), 1);
+    let right = match &why {
+        Some(why) => {
+            why.length == 100_000 && why.total_length == 100_514
+                && match why.parts.first() {
+                    Some(part) => part.count == MAX_COUNT && part.count == 255 && part.having == 4,
+                    None => false,
+                }
+        }
+        None => false,
+    };
+    t.check(right, "100,000 uses count as 255, and make the document 100,000 long");
+    it.ask(&query);
+    for id in 1..6 {
+        it.explain(&query, id as u64);
+    }
+    t.check(it.is_right(), "and it is as in the model, and so are 254, 255 and 400");
+
+    let mut it = both("0/1 0/0 1/1");
+    it.add(1, terms("0:ghost 2:x"));
+    it.add(2, terms("0:ghost 1:ghost 2:ghost"));
+    it.add(3, terms("0:ghost 1:ghost"));
+    t.check(are(&found(&it, "ghost", ALL, true), &[2]), "uses in fields of weight 0 find nothing");
+    it.ask(&parse_wants("ghost ?x"));
+    for id in 1..4 {
+        it.explain(&parse_wants("ghost ?x"), id as u64);
+    }
+    it.sweep();
+    t.check(it.is_right() && it.index.terms() == 2, "but make the document longer, as in the model");
+
+    let mut it = both("4294967295/4294967295 1/1");
+    for id in 1..6 {
+        it.add(id as u64, terms("0:big 0:big 1:x"));
+        it.ask(&parse_wants("big ?x"));
+        it.explain(&parse_wants("big ?x"), id as u64);
+    }
+    it.add(9, terms("1:x"));
+    it.ask(&parse_wants("x ?big"));
+    it.remove(2);
+    it.ask(&parse_wants("x ?big"));
+    t.check(it.is_right(), "a weight and a length of 2^32 - 1");
+
+    let mut it = both("");
+    it.add(1, terms("0:x"));
+    it.add(2, Vec::new());
+    t.check(it.is_right() && it.index.len() == 1, "an index with no fields takes only documents with no terms");
+}
+
+#[unconfined]
+fn refusals(t: &mut Tally) {
+    println!("\nwhat is refused, and what that leaves");
+    let mut it = both("1/1 2/2");
+    it.add(1, terms("0:a 1:b"));
+    it.add(2, terms("0:a"));
+    let query = parse_wants("?a ?b ?c");
+    let before = found(&it, "?a ?b ?c", ALL, true);
+    let count = it.index.terms();
+    t.check(it.index.add(3, terms("0:c 1:c 2:c")) == Err(Refused::NoField), "a field past the last");
+    t.check(it.index.add(3, terms("255:c")) == Err(Refused::NoField), "field 255");
+    t.check(it.index.add(1, terms("0:c")) == Err(Refused::Present), "an id that is there");
+    t.check(it.index.replace(1, terms("0:c 2:c")) == Err(Refused::NoField), "replace with a field past the last");
+    t.check(it.index.replace(7, terms("0:c 2:c")) == Err(Refused::NoField), "and of an id that isn't there");
+    t.check(!it.index.remove(3) && !it.index.remove(TOP), "remove of ids that aren't there");
+    let same = found(&it, "?a ?b ?c", ALL, true) == before && it.index.terms() == count && it.index.len() == 2 && !it.index.contains(3);
+    t.check(same, "after all that the index is as it was");
+    it.ask(&query);
+    it.explain(&query, 1);
+    it.explain(&query, 3);
+    t.check(it.is_right(), "and as in the model");
+    it.replace(1, terms("0:c"));
+    it.ask(&query);
+    it.explain(&query, 1);
+    it.replace(5, terms("1:a"));
+    it.ask(&query);
+    t.check(it.is_right() && it.index.len() == 3, "replace takes the old one's place, or adds");
+}
+
+#[unconfined]
+fn rankings(t: &mut Tally) {
+    println!("\nk1 and b");
+    let mut it = both("1/1");
+    it.add(1, terms("0:a 0:a 0:a 0:b"));
+    it.add(2, terms("0:a"));
+    it.add(3, terms("0:a 0:c 0:c 0:c 0:c 0:c 0:c"));
+    let query = parse_wants("a ?c");
+    it.set_ranking(1200, 1000);
+    let full = found(&it, "a", ALL, true);
+    it.set_ranking(1200, 1001);
+    t.check(found(&it, "a", ALL, true) == full, "b of 1001 is b of 1000");
+    it.set_ranking(1200, 4_294_967_295);
+    t.check(found(&it, "a", ALL, true) == full, "and so is b of 2^32 - 1");
+    it.ask(&query);
+    it.set_ranking(0, 750);
+    let flat = found(&it, "a", ALL, true);
+    let mut same = flat.len() == 3;
+    for hit in flat.iter() {
+        same = same && hit.score == rarity(3, 3);
+    }
+    t.check(same, "with k1 of 0 a score is the term's rarity");
+    it.ask(&query);
+    for (k1, b) in [(4_294_967_295, 750), (4_294_967_295, 0), (4_294_967_295, 1000), (0, 0), (1, 1), (1200, 0)] {
+        it.set_ranking(k1, b);
+        it.ask(&query);
+        it.explain(&query, 1);
+    }
+    t.check(it.is_right(), "k1 of 2^32 - 1 and other extremes, as in the model");
+}
+
+#[unconfined]
+fn removal(t: &mut Tally) {
+    println!("\nremoved means as if never added");
+    let mut it = both("1/1");
+    for id in 0..40 {
+        it.add(id as u64, terms("0:a 0:b"));
+    }
+    it.add(100, terms("0:a 0:gone 0:gone 0:gone 0:gone"));
+    let before = found(&it, "a ?gone", ALL, true);
+    it.remove(100);
+    let anew = it.anew();
+    let query = parse_wants("a ?gone");
+    t.check(it.index.terms() == 3 && anew.terms() == 2, "one removal of 41 leaves its postings for later");
+    let after = found(&it, "a ?gone", ALL, true);
+    t.check(after == anew.search(query.as_slice(), ALL, &Everything, true) && after != before, "searches don't see them");
+    t.check(it.index.explain(parse_wants("a").as_slice(), 4) == anew.explain(parse_wants("a").as_slice(), 4), "nor does explain");
+    t.check(
+        it.index.explain(query.as_slice(), 4) == anew.explain(query.as_slice(), 4),
+        "nor does explain with a term that only the removed one had",
+    );
+    for id in 0..9 {
+        it.remove(id as u64);
+    }
+    t.check(it.index.terms() == 3, "9 more, and it is not yet a quarter");
+    it.remove(9);
+    t.check(it.index.terms() == 2, "with 11 of 41 slots dead they are swept out");
+    it.is_right();
+    it.add(100, terms("0:b"));
+    it.ask(&query);
+    it.ask(&parse_wants("b ?a"));
+    t.check(it.is_right(), "and an id can come back with other terms");
+}
+
+/// The most documents there can be. Not part of the usual run: it takes a
+/// second or two, and more memory than the rest.
+#[unconfined]
+pub fn full(t: &mut Tally) {
+    println!("a full index");
+    let mut it = both("1/1");
+    let most = rattle_search::MAX_SLOTS as u64;
+    let mut added = true;
+    for id in 0..most {
+        added = added && it.index.add(id, if id % 1_000_000 == 0 { terms("0:x") } else { Vec::new() }).is_ok();
+    }
+    t.check(added && it.index.len() as u64 == most, "it takes MAX_SLOTS documents");
+    t.check(it.index.add(most, terms("0:x")) == Err(Refused::Full), "and refuses one more");
+    t.check(it.index.replace(most, terms("0:x")) == Err(Refused::Full), "replace of an id that isn't there too");
+    t.check(it.index.len() as u64 == most && !it.index.contains(most), "which leaves it as it was");
+    t.check(it.index.replace(5, terms("0:x 0:x")) == Ok(()), "replace of an id that is there works");
+    // Next to a mean length of almost 0, one use in one word and two in two score the same.
+    t.check(are(&found(&it, "x", 3, true), &[0, 5, 1_000_000]), "and is found");
+    t.check(it.index.remove(7) && it.index.add(most, terms("0:x")) == Err(Refused::Full), "a removed one's slot isn't free at once");
+    it.index.sweep();
+    t.check(it.index.add(most, terms("0:x")) == Ok(()) && it.index.contains(most), "but it is after a sweep");
+    crate::bench::show_memory("at the end");
+}
+
+/// The number of the line that `load` refuses, or 0.
+fn bad_line(text: &str) -> usize {
+    match load(text) {
+        Ok(_) => 0,
+        Err(line) => line,
+    }
+}
+
+#[unconfined]
+fn reader(t: &mut Tally) {
+    println!("\nthe reader of files");
+    let good = "# fields: 3/3 1/0\n# ranking: 900 400\n\n5\t0:a:b 1:?c 0:\n6\n7\t\n";
+    let right = match load(good) {
+        Ok(index) => {
+            let hits = index.search(parse_wants("a:b").as_slice(), ALL, &Everything, true);
+            index.len() == 3 && index.terms() == 3 && are(&hits, &[5])
+        }
+        Err(_) => false,
+    };
+    t.check(right, "a term may have a colon or be empty, and a document may have no terms");
+    let lines = bad_line("1\t0:a\n2\ta") == 2
+        && bad_line("one\t0:a") == 1
+        && bad_line("1\t0:a\n\n1\t0:b") == 3
+        && bad_line("1\t1:a") == 1
+        && bad_line("1\t0:a\n# fields: 1/1") == 2
+        && bad_line("# fields: 1") == 1
+        && bad_line("# color: red") == 1;
+    t.check(lines, "a bad line is refused, and named");
+    t.check(parse_queries("9 a").is_none() && parse_queries("x\ta").is_none() && parse_queries("").is_some(), "and so is a bad query");
+}
+
+#[unconfined]
+pub fn all(t: &mut Tally) {
+    numbers(t);
+    literals(t);
+    order(t);
+    filters(t);
+    odd(t);
+    refusals(t);
+    rankings(t);
+    removal(t);
+    reader(t);
+}

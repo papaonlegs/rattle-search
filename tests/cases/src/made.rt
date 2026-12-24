@@ -1,0 +1,155 @@
+//! Made-up words and documents, the same ones every time.
+
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_search::{Term, Want};
+
+const FIRST: [&str; 20] = [
+    "b", "c", "d", "f", "g", "h", "j", "k", "l", "m", "n", "p", "r", "s", "t", "v", "w", "x", "y", "z",
+];
+const SECOND: [&str; 5] = ["a", "e", "i", "o", "u"];
+const LAST: [&str; 7] = ["n", "r", "s", "t", "l", "m", "k"];
+
+/// A linear congruential generator with a fixed start: not random, and not
+/// meant to be.
+#[derive(Drop)]
+pub struct Dice {
+    state: u64,
+}
+
+impl Dice {
+    pub fn new(seed: u64) -> Dice {
+        let mut dice = Dice { state: seed };
+        for _ in 0..8 {
+            let _ = dice.roll();
+        }
+        dice
+    }
+
+    /// A number below 2^32.
+    pub fn roll(&mut self) -> u64 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.state >> 32
+    }
+
+    /// A number below `n`, or 0 if `n` is 0.
+    pub fn below(&mut self, n: u64) -> u64 {
+        let roll = self.roll();
+        if n == 0 { 0 } else { roll % n }
+    }
+
+    /// True `part` times in 100.
+    pub fn chance(&mut self, part: u64) -> bool {
+        self.below(100) < part
+    }
+
+    /// The lowest of three numbers below `n`: the low ones come up most.
+    pub fn low(&mut self, n: u64) -> u64 {
+        let mut least = self.below(n);
+        for _ in 0..2 {
+            let next = self.below(n);
+            if next < least {
+                least = next;
+            }
+        }
+        least
+    }
+}
+
+fn piece(list: &[&'static str], at: u64) -> &'static str {
+    match list.get(at as usize) {
+        Some(text) => *text,
+        None => "",
+    }
+}
+
+/// The word of this number. Different numbers have different words, and low
+/// numbers have short ones: 3 letters below 100, 5 below 10,100, and then 7.
+pub fn word(number: u64) -> String {
+    let mut text = String::new();
+    let mut left = number;
+    loop {
+        text.push_str(piece(FIRST.as_slice(), left % 20));
+        text.push_str(piece(SECOND.as_slice(), left / 20 % 5));
+        left = left / 100;
+        if left == 0 {
+            break;
+        }
+        left = left.saturating_sub(1);
+    }
+    text.push_str(piece(LAST.as_slice(), number % 7));
+    text
+}
+
+pub fn words(count: u64) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    for number in 0..count {
+        list.push(word(number));
+    }
+    list
+}
+
+pub fn word_at(list: &Vec<String>, at: u64) -> String {
+    match list.get(at as usize) {
+        Some(text) => text.clone(),
+        None => String::new(),
+    }
+}
+
+/// Up to `most` uses of the words, in any of `fields` fields. One document in
+/// 25 has none, and one in 25 uses one word very often.
+pub fn document(dice: &mut Dice, list: &Vec<String>, most: u64, fields: u64) -> Vec<Term> {
+    let mut terms: Vec<Term> = Vec::new();
+    let kind = dice.below(25);
+    let uses = if kind == 0 { 0 } else { dice.below(most.saturating_add(1)) };
+    for _ in 0..uses {
+        let at = dice.low(list.len() as u64);
+        terms.push(Term { text: word_at(list, at), field: small(dice.below(fields)) });
+    }
+    if kind == 1 {
+        let at = dice.low(list.len() as u64);
+        let field = small(dice.below(fields));
+        let times = dice.below(300);
+        for _ in 0..times {
+            terms.push(Term { text: word_at(list, at), field });
+        }
+    }
+    terms
+}
+
+pub fn small(n: u64) -> u8 {
+    if n > 255 { 255 } else { n as u8 }
+}
+
+/// A query of 0 to 6 terms: some required, some that no document has, and
+/// some twice.
+pub fn query(dice: &mut Dice, list: &Vec<String>) -> Vec<Want> {
+    let mut wants: Vec<Want> = Vec::new();
+    let count = if dice.chance(3) { 0 } else { dice.below(6).saturating_add(1) };
+    for _ in 0..count {
+        let required = dice.chance(50);
+        let again = if dice.chance(15) {
+            let at = dice.below(wants.len() as u64) as usize;
+            match wants.get(at) {
+                Some(want) => Some(want.text.clone()),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let text = match again {
+            Some(text) => text,
+            None => {
+                if dice.chance(8) {
+                    String::from("nowhere")
+                } else {
+                    let at = dice.low(list.len() as u64);
+                    word_at(list, at)
+                }
+            }
+        };
+        wants.push(Want { text, required });
+    }
+    wants
+}

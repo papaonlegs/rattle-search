@@ -1,0 +1,186 @@
+//! Long runs of made-up operations, each on an index and on the model.
+
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_search::{Everything, Field, Term, Want};
+
+use crate::made::{Dice, document, query, small, words};
+use crate::model::{Both, same_reasons};
+use crate::sieve::Sieve;
+use crate::tally::Tally;
+
+const ALL: usize = 0xffff_ffff_ffff_ffff;
+
+#[derive(Drop, Clone, Copy)]
+struct Run {
+    name: &'static str,
+    seed: u64,
+    steps: u64,
+    /// How many ids there are to choose from.
+    ids: u64,
+    /// The most uses of words in a document.
+    uses: u64,
+    /// Different words.
+    words: u64,
+    /// Change k1 and b on the way.
+    tuned: bool,
+}
+
+/// The id with this number. They are all over the place, so their order isn't
+/// the order of adding, and two are the lowest and the highest there are.
+fn id_of(number: u64) -> u64 {
+    if number == 0 {
+        0
+    } else if number == 1 {
+        0xffff_ffff_ffff_ffff
+    } else {
+        number.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+}
+
+pub fn four_fields() -> Vec<Field> {
+    let mut fields: Vec<Field> = Vec::new();
+    fields.push(Field { weight: 3, length: 3 });
+    fields.push(Field { weight: 3, length: 0 });
+    fields.push(Field { weight: 2, length: 2 });
+    fields.push(Field { weight: 1, length: 1 });
+    fields
+}
+
+/// Any of these is fine, among them ones past the end of what is useful.
+fn ranking(dice: &mut Dice) -> (u32, u32) {
+    let k1 = match dice.below(5) {
+        0 => 0,
+        1 => 1200,
+        2 => 4_294_967_295,
+        3 => 900,
+        _ => 2000,
+    };
+    let b = match dice.below(5) {
+        0 => 0,
+        1 => 750,
+        2 => 1000,
+        3 => 5000,
+        _ => 400,
+    };
+    (k1, b)
+}
+
+#[unconfined]
+fn compare(both: &mut Both, dice: &mut Dice, list: &Vec<String>, ids: u64) {
+    let asked = query(dice, list);
+    let bits = dice.roll().wrapping_mul(0x1_0000_0001) ^ dice.roll();
+    let limit = id_of(dice.below(ids));
+    both.search(&asked, ALL, Sieve::Everything, dice.chance(50));
+    let k = dice.below(12) as usize;
+    let sieve = match dice.below(4) {
+        0 => Sieve::Below(limit),
+        1 => Sieve::Nothing,
+        2 => Sieve::Everything,
+        _ => Sieve::Picked(bits),
+    };
+    both.search(&asked, k, sieve, dice.chance(50));
+    both.search(&asked, 1, Sieve::Picked(bits), dice.chance(50));
+    for _ in 0..3 {
+        both.explain(&asked, id_of(dice.below(ids)));
+    }
+}
+
+/// The index against one that never held what was removed.
+#[unconfined]
+fn against_anew(both: &mut Both, dice: &mut Dice, list: &Vec<String>) {
+    let anew = both.anew();
+    for _ in 0..10 {
+        let asked = query(dice, list);
+        let one = both.index.search(asked.as_slice(), ALL, &Everything, true);
+        let other = anew.search(asked.as_slice(), ALL, &Everything, true);
+        both.note(one == other, "a search of an index without the removed ones");
+        for hit in other.iter() {
+            let one = both.index.explain(asked.as_slice(), hit.id);
+            let other = anew.explain(asked.as_slice(), hit.id);
+            both.note(same_reasons(one, other), "an explanation from an index without the removed ones");
+        }
+    }
+}
+
+#[unconfined]
+fn run(t: &mut Tally, plan: Run) {
+    let mut dice = Dice::new(plan.seed);
+    let list = words(plan.words);
+    let mut both = Both::new(four_fields());
+    let mut removed: u64 = 0;
+    let mut most: usize = 0;
+    for step in 0..plan.steps {
+        let id = id_of(dice.below(plan.ids));
+        // Grow for a while, then shrink for a while.
+        let growing = (step / 300) % 2 == 0;
+        let adds = if growing { 60 } else { 15 };
+        let kind = dice.below(100);
+        if kind < adds {
+            both.add(id, document(&mut dice, &list, plan.uses, 4));
+        } else if kind < 75 {
+            if both.model.place(id).is_some() {
+                removed = removed.saturating_add(1);
+            }
+            both.remove(id);
+        } else if kind < 90 {
+            both.replace(id, document(&mut dice, &list, plan.uses, 4));
+        } else if kind < 93 {
+            both.sweep();
+        } else if kind < 97 {
+            // One term, somewhere, is in a field that isn't there.
+            let mut terms: Vec<Term> = document(&mut dice, &list, plan.uses, 4);
+            let at = dice.below(terms.len() as u64) as usize;
+            let bad = Term { text: String::from("stray"), field: small(dice.below(3).saturating_add(4)) };
+            if at <= terms.len() {
+                terms.insert(at, bad);
+            }
+            if dice.chance(50) {
+                both.add(id, terms);
+            } else {
+                both.replace(id, terms);
+            }
+        } else if plan.tuned {
+            let (k1, b) = ranking(&mut dice);
+            both.set_ranking(k1, b);
+        }
+        if both.model.docs.len() > most {
+            most = both.model.docs.len();
+        }
+        if step % 3 == 0 {
+            compare(&mut both, &mut dice, &list, plan.ids);
+        }
+        if step % 100 == 99 {
+            against_anew(&mut both, &mut dice, &list);
+        }
+    }
+    println!(
+        "     {}: {} steps, {} removed, at most {} documents, {} searches and explanations, {} hits",
+        plan.name, plan.steps, removed, most, both.asked, both.hits
+    );
+    t.check(both.is_right(), plan.name);
+    // Then take everything out.
+    let mut query_all: Vec<Want> = Vec::new();
+    for text in list.iter().take(6) {
+        query_all.push(Want { text: text.clone(), required: false });
+    }
+    for number in 0..plan.ids {
+        both.remove(id_of(number));
+        if number % 7 == 0 {
+            both.ask(&query_all);
+        }
+    }
+    both.sweep();
+    t.check(both.is_right() && both.index.is_empty() && both.index.terms() == 0, "  and empty again after removing all");
+}
+
+#[unconfined]
+pub fn all(t: &mut Tally) {
+    println!("\nmade-up operations, against the model");
+    run(t, Run { name: "a few ids, and a sweep at almost every remove", seed: 1, steps: 6000, ids: 9, uses: 12, words: 40, tuned: false });
+    run(t, Run { name: "60 ids", seed: 2, steps: 5000, ids: 60, uses: 30, words: 300, tuned: false });
+    run(t, Run { name: "60 ids, with k1 and b changing", seed: 3, steps: 5000, ids: 60, uses: 30, words: 120, tuned: true });
+    run(t, Run { name: "400 ids", seed: 4, steps: 4000, ids: 400, uses: 40, words: 400, tuned: false });
+    run(t, Run { name: "30 ids and 5 words, so many ties", seed: 5, steps: 5000, ids: 30, uses: 3, words: 5, tuned: true });
+}
