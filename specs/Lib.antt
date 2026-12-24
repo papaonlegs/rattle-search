@@ -154,6 +154,10 @@ indexed id slots = is_some (slot_for id slots)
 abbrev pub Ascending : List (ℕ × ℕ) → Type 0
 Ascending slots = Ascends nat_cmp slots
 
+-- Every document's slot is below the number of slots.
+abbrev pub Inside : (slots : List (ℕ × ℕ)) (documents : ℕ) → Type 0
+Inside slots documents = Each (λ (entry : ℕ × ℕ). entry.1 < documents) slots
+
 -- Every other id has the slot that it had, or none as before.
 abbrev pub Others : (id : ℕ) (old new : List (ℕ × ℕ)) → Type 0
 Others id old new = (other : ℕ) → ¬ (other ≡ id) → slot_for other new ≡ slot_for other old
@@ -186,16 +190,14 @@ Among all_first k hit best =
     ⊎ ((length best ≡ k) × Each (λ (other : Hit). better all_first hit other ≡ false) best)
 
 -- Every id that is indexed, that the filter keeps, and for whose document a term of the query has
--- a posting, has a hit with its due in the result. `documents` is the number of slots: a slot is
--- below it.
+-- a posting, has a hit with its due in the result.
 abbrev pub Complete :
     (all_first : Bool) (k : ℕ) (keeps : ℕ → Bool) (slots : List (ℕ × ℕ))
-    (terms : List (List ℕ × List ℕ)) (documents : ℕ) (query : List Want) (result : List Hit)
+    (terms : List (List ℕ × List ℕ)) (query : List Want) (result : List Hit)
     → Type 0
-Complete all_first k keeps slots terms documents query result =
+Complete all_first k keeps slots terms query result =
     (id slot : ℕ)
     → slot_for id slots ≡ some slot
     → keeps id ≡ true
     → Holds terms query slot
-    → slot < documents
     → (hit : Hit) × (hit.id ≡ id) × Among all_first k hit result

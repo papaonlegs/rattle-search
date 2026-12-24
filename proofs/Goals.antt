@@ -8,10 +8,12 @@ from Rattle.rattle_search.crate.proofs.Order use ahead-end, ahead-more, ahead-st
 from Rattle.rattle_search.crate.proofs.Found use
     blanks-more, found-after, found-no, found-none, found-yes, gathered-climbing, get-past, hits-set,
     indexed-inserted, length-zero, others-removed
+from Rattle.rattle_search.crate.proofs.Inside use
+    inside-inserted-to, inside-more, inside-removed-to, inside-same
 from Rattle.rattle_search.crate.proofs.Missed use search-complete
 from Rattle.rattle_search.crate.proofs.Search use search-facts
 from Rattle.rattle_search.specs use
-    Climbing, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked, marked_all,
+    Climbing, Inside, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked, marked_all,
     placed, slot_of, top
 from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
 from Rattle.rattle_search.types use Cell, Hit
@@ -231,6 +233,7 @@ impl-Index-search-returns-clause-none_missed g known =
       known.best_of.result known.tally-cells.ensures.value known.candidates-candidates.ensures.value.0
       (known.best_of.ensures.value
         ∙ ap (λ list. top known.args.all_first known.args.k list) known.as_slice.ensures.value)
+      known.ranges.self-invariant.inside
 
 -- ---- Taking a document out
 
@@ -245,8 +248,8 @@ pub impl-Index-remove-returns-clause-others : needs.impl-Index-remove-returns-cl
 impl-Index-remove-returns-clause-others known =
     let same : known.args.self.new.slots ≡ known.borrow-remove.new =
       elim known.if-saturating_mul-len.branch [
-        | inl way ↦ way.sweep.ensures.value.0
-        | inr way ↦ grind only way.end-self
+        | inl way ↦ grind only (known.end-self, way.self-is, way.sweep.ensures.value.0)
+        | inr way ↦ grind only (known.end-self, way.self-is)
       ] in
     others-removed known.args.id known.args.self.old.slots known.args.self.new.slots
       known.remove-slot.ensures.removes.1.0.0.ascends
@@ -261,3 +264,80 @@ impl-Index-add-returns-clause-added known =
       indexed-inserted known.args.id known.in-Some.field-0 known.borrow-post-2.new.slots
         known.args.self.new.slots known.insert.ensures.value.1.0.0.ascends
         (same ∙ known.insert.ensures.value.1.1)
+
+-- ---- Every document's slot is one of the slots
+
+pub impl-Index-take_slot-invariant_of-self-2 : needs.impl-Index-take_slot-invariant_of-self-2-goal {𝓁}
+impl-Index-take_slot-invariant_of-self-2 known = record {
+  inside =
+    elim known.match-pop.branch [
+      | inl way ↦
+          inside-same known.args.self.old.slots known.args.self.old.slots
+            (length known.args.self.old.docs) (length known.match-pop.self-docs) refl
+            (ap length way.self-docs-is) known.ranges.self-invariant.inside
+      | inr way ↦
+          inside-more known.args.self.old.slots (length known.args.self.old.docs)
+            (length known.match-pop.self-docs)
+            (omega (lengths, ap length way.self-docs-is, ap length way.push.ensures.value))
+            known.ranges.self-invariant.inside
+    ];
+}
+
+pub impl-Index-remove-invariant_of-self : needs.impl-Index-remove-invariant_of-self-goal {𝓁}
+impl-Index-remove-invariant_of-self known = record {
+  inside =
+    inside-removed-to (length known.args.self.old.docs) _ known.args.self.old.slots known.borrow-remove.new
+      known.remove-slot.ensures.removes.1.1 known.ranges.self-invariant.inside;
+}
+
+pub impl-Index-remove-invariant_of-self-then-saturating_mul-len : needs.impl-Index-remove-invariant_of-self-then-saturating_mul-len-goal {𝓁}
+impl-Index-remove-invariant_of-self-then-saturating_mul-len known =
+    let as_many : length known.borrow-deref_mut.new ≡ length known.args.self.old.docs =
+      grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.deref_mut.range-last_length) in
+    record {
+      inside =
+        inside-same known.borrow-remove.new known.borrow-remove.new (length known.args.self.old.docs)
+          (length known.borrow-deref_mut.new) refl as_many
+          (inside-removed-to (length known.args.self.old.docs) _ known.args.self.old.slots
+            known.borrow-remove.new known.remove-slot.ensures.removes.1.1 known.ranges.self-invariant.inside);
+    }
+
+pub impl-Index-add-invariant_of-self-2 : needs.impl-Index-add-invariant_of-self-2-goal {𝓁}
+impl-Index-add-invariant_of-self-2 known =
+    let before = known.borrow-post-2.new in
+    let as_many : length known.borrow-deref_mut-2.new ≡ length before.docs =
+      grind (known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after,
+        known.deref_mut-2.range-last_length) in
+    let fits : known.in-Some.field-0 < length before.docs =
+      grind (known.get_mut.ensures.value, known.in-Some-get_mut.is, known.deref_mut-2.ensures.before) in
+    record {
+      inside =
+        inside-same known.borrow-insert.new known.borrow-insert.new (length before.docs)
+          (length known.borrow-deref_mut-2.new) refl as_many
+          (inside-inserted-to (length before.docs) _ known.args.id known.in-Some.field-0 before.slots
+            known.borrow-insert.new known.insert.ensures.value.1.1 fits
+            known.ranges-returned-self-2.self-invariant.inside);
+    }
+
+pub impl-Index-remove-invariant_of-self-2 : needs.impl-Index-remove-invariant_of-self-2-goal {𝓁}
+impl-Index-remove-invariant_of-self-2 known =
+    let self = known.if-saturating_mul-len.self in
+    record {
+      inside =
+        elim known.if-saturating_mul-len.branch [
+          | inl way ↦
+              inside-same way.borrow-sweep.new.slots self.slots (length way.borrow-sweep.new.docs)
+                (length self.docs) (grind only way.self-is) (grind only way.self-is)
+                way.ranges-returned-self.self-invariant.inside
+          | inr way ↦
+              inside-same known.borrow-remove.new self.slots (length known.borrow-deref_mut.new)
+                (length self.docs) (grind only way.self-is) (grind only way.self-is)
+                (inside-same known.borrow-remove.new known.borrow-remove.new
+                  (length known.args.self.old.docs) (length known.borrow-deref_mut.new) refl
+                  (grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after,
+                    known.deref_mut.range-last_length))
+                  (inside-removed-to (length known.args.self.old.docs) _ known.args.self.old.slots
+                    known.borrow-remove.new known.remove-slot.ensures.removes.1.1
+                    known.ranges.self-invariant.inside))
+        ];
+    }

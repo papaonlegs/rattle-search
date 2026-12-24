@@ -159,6 +159,8 @@ pub struct Index {
     dead: Vec<u32>,
     /// Slots that no posting names.
     free: Vec<u32>,
+    /// Every document's slot is one of `docs`.
+    ghost inside: { specs.Inside slots (length docs) },
 }
 
 fn pack(slot: u32, count: u32) -> u32 {
@@ -375,7 +377,8 @@ impl Index {
             Some(doc) => {
                 *doc = Doc { len: length, live: true };
             }
-            None => {}
+            // It never is: `take_slot` gives a slot of `docs`.
+            None => return Err(Refused::Full),
         }
         self.total = self.total.saturating_add(length as u64);
         self.slots.insert(id, slot);
@@ -573,8 +576,8 @@ impl Index {
             specs.Each (specs.Found (F-Filter.keeps filter.now) self.now.slots self.now.terms query.now) result
         }
         ensures none_missed {
-            specs.Complete all_first k (F-Filter.keeps filter.now) self.now.slots self.now.terms
-              (length self.now.docs) query.now result
+            specs.Complete all_first k (F-Filter.keeps filter.now) self.now.slots self.now.terms query.now
+              result
         }
     {
         let (cells, needed) = self.tally(query);

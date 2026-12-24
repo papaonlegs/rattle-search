@@ -1,0 +1,95 @@
+-- Every document's slot is one of the slots: what keeps that true.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.rattle_search.crate.proofs.Found use At
+from Rattle.rattle_search.crate.proofs.Lists use each-implies
+from Rattle.rattle_search.specs use Each, Inside
+from Rattle.rattle_search.types use Doc
+from native.List use length
+use Rattle.std.specs.Collections.BTree as BTree
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use subst, sym, ◌≡◌
+
+-- More slots.
+pub inside-more : (slots : List (ℕ × ℕ)) (fewer more : ℕ)
+    → fewer ≤ more
+    → Inside slots fewer
+    → Inside slots more
+inside-more slots fewer more grows inside =
+    each-implies (λ (entry : ℕ × ℕ). entry.1 < fewer) (λ (entry : ℕ × ℕ). entry.1 < more)
+      (λ entry below. omega) slots inside
+
+removed-pick : (order : Ordering) (n : ℕ) (first : ℕ × ℕ) (rest others : List (ℕ × ℕ))
+    → first.1 < n
+    → Inside rest n
+    → Inside others n
+    → Inside (BTree.pick order (first ∷ rest) rest (first ∷ others)) n
+removed-pick Less n first rest others here there _ = (here, there)
+removed-pick Equal n first rest others _ there _ = there
+removed-pick Greater n first rest others here _ left = (here, left)
+
+-- An id taken out.
+pub inside-removed : (n : ℕ) (query : ℕ → Ordering) (slots : List (ℕ × ℕ))
+    → Inside slots n
+    → Inside (BTree.altered query none none slots) n
+inside-removed n query [] _ = tt
+inside-removed n query (first ∷ rest) (here, there) =
+    removed-pick (query first.0) n first rest (BTree.altered query none none rest) here there
+      (inside-removed n query rest there)
+
+inserted-pick : (order : Ordering) (n id slot : ℕ) (first : ℕ × ℕ) (rest others : List (ℕ × ℕ))
+    → slot < n
+    → first.1 < n
+    → Inside rest n
+    → Inside others n
+    → Inside (BTree.pick order ((id, slot) ∷ first ∷ rest) ((first.0, slot) ∷ rest) (first ∷ others)) n
+inserted-pick Less n id slot first rest others fits here there _ = (fits, (here, there))
+inserted-pick Equal n id slot first rest others fits _ there _ = (fits, there)
+inserted-pick Greater n id slot first rest others _ here _ left = (here, left)
+
+-- An id put in, at a slot that is one of them.
+pub inside-inserted : (n : ℕ) (query : ℕ → Ordering) (id slot : ℕ) (slots : List (ℕ × ℕ))
+    → slot < n
+    → Inside slots n
+    → Inside (BTree.altered query (some (id, slot)) (some slot) slots) n
+inside-inserted n query id slot [] fits _ = (fits, tt)
+inside-inserted n query id slot (first ∷ rest) fits (here, there) =
+    inserted-pick (query first.0) n id slot first rest
+      (BTree.altered query (some (id, slot)) (some slot) rest) fits here there
+      (inside-inserted n query id slot rest fits there)
+
+-- An entry's slot is one of them.
+pub at-inside : (slots : List (ℕ × ℕ)) (n id slot : ℕ) → Inside slots n → At slots id slot → slot < n
+at-inside [] n id slot _ never = absurd never
+at-inside (entry ∷ rest) n id slot (here, there) at =
+    elim at [
+      | inl is ↦ subst (λ other. other < n) is.1 here
+      | inr later ↦ at-inside rest n id slot there later
+    ]
+
+pub inside-removed-to : (n : ℕ) (query : ℕ → Ordering) (old new : List (ℕ × ℕ))
+    → new ≡ BTree.altered query none none old
+    → Inside old n
+    → Inside new n
+inside-removed-to n query old new is inside =
+    subst (λ slots. Inside slots n) (sym is) (inside-removed n query old inside)
+
+pub inside-inserted-to : (n : ℕ) (query : ℕ → Ordering) (id slot : ℕ) (old new : List (ℕ × ℕ))
+    → new ≡ BTree.altered query (some (id, slot)) (some slot) old
+    → slot < n
+    → Inside old n
+    → Inside new n
+inside-inserted-to n query id slot old new is fits inside =
+    subst (λ slots. Inside slots n) (sym is) (inside-inserted n query id slot old fits inside)
+
+-- The same table and as many slots.
+pub inside-same : (slots others : List (ℕ × ℕ)) (n m : ℕ)
+    → others ≡ slots
+    → m ≡ n
+    → Inside slots n
+    → Inside others m
+inside-same slots others n m same as_many inside =
+    subst (λ list. Inside list m) (sym same) (subst (λ count. Inside slots count) (sym as_many) inside)

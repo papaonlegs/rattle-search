@@ -5,6 +5,7 @@ mod Order
 mod Top
 mod Found
 mod Search
+mod Inside
 mod Missed
 pub mod Goals
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

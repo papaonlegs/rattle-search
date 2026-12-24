@@ -3,12 +3,13 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.rattle_search.crate.proofs.Found use At, found-after, found-yes, lookup-at
+from Rattle.rattle_search.crate.proofs.Inside use at-inside
 from Rattle.rattle_search.crate.proofs.Lists use cond-cases, each-implies, each-reverse
 from Rattle.rattle_search.crate.proofs.Order use
     better-asym, better-pass, each-put, length-placed, placed-put
 from Rattle.rattle_search.crate.proofs.Top use rising-kept, short-kept
 from Rattle.rattle_search.specs use
-    Among, Complete, Each, Holds, In, Names, Rising, better, blanks, found, gathered, hits, kept,
+    Among, Complete, Each, Holds, In, Inside, Names, Rising, better, blanks, found, gathered, hits, kept,
     kept_all, last_k, marked, marked_all, postings, put, slot_of, top
 from Rattle.rattle_search.types use Cell, Hit, Want
 from native.Bool use
@@ -369,10 +370,12 @@ pub search-complete :
     → hits cells ≡ marked_all terms (blanks n) query
     → candidates ≡ gathered keeps needed cells slots
     → result ≡ top all_first k candidates
-    → Complete all_first k keeps slots terms n query result
-search-complete all_first k keeps slots terms query needed n cells candidates result tallied are is =
-    λ id slot is_at kept held inside.
+    → Inside slots n
+    → Complete all_first k keeps slots terms query result
+search-complete all_first k keeps slots terms query needed n cells candidates result tallied are is all_inside =
+    λ id slot is_at kept held.
       let at = lookup-at slots id slot is_at in
+      let inside = at-inside slots n id slot all_inside at in
       let flag : get_elem? (hits cells) slot ≡ some true =
         subst (λ flags. get_elem? flags slot ≡ some true) (sym tallied)
           (held-found terms n query slot held inside) in
