@@ -5,8 +5,9 @@ from native.List use drop, length
 from std.List use [], ◌++◌
 from Rattle.rattle_search.crate.given {𝓁} use
     keep-given, best_of-given, impl-Index-mark-given, impl-Index-tally-given,
-    impl-Index-candidates-given
-from Rattle.rattle_search.specs use ahead, blanks, gathered, hits, kept_all, marked, marked_all
+    impl-Index-candidates-given, log2-given
+from Rattle.rattle_search.specs use
+    ahead, blanks, gathered, hits, kept_all, logarithm, marked, marked_all, shifted, squared
 from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
 
 -- The hits before `at` are not better than the new one.
@@ -54,4 +55,13 @@ impl-Index-candidates generics = record {
       (now.id-iterator.len ≡ length now.id-iterator.left)
       × (now.out ++ gathered (generics.F-Filter.keeps now.filter.now) now.needed now.cells.now now.id-iterator.left
         ≡ gathered (generics.F-Filter.keeps now.filter.now) now.needed now.cells.now now.self.now.slots);
+}
+
+-- What is left of the work gives the logarithm.
+abbrev pub log2 : log2-given
+log2 = record {
+  loop-left = λ now. shifted now.left now.m now.whole ≡ logarithm now.n;
+  loop-left-measure = λ now. now.left;
+  loop-left-2 = λ now. squared now.left now.m now.out ≡ logarithm now.n;
+  loop-left-2-measure = λ now. now.left;
 }

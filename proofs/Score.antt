@@ -1,0 +1,53 @@
+-- That the scores are what the spec says: the logarithm, the rarity of a term, the share of a posting.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rattle_search.specs use HALF, logarithm, most, shifted, squared
+from native.Bool use
+    eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff,
+    ltb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The logarithm
+
+-- What `log2` starts from.
+abbrev pub started : ℕ → ℕ
+started n = cond (eqb n 0) 1 (cond (ltb 4294967295 n) 4294967295 n)
+
+pub started-zero : (n : ℕ) → n ≡ 0 → started n ≡ 1
+started-zero n = grind (eqb-eq-true_iff, eqb-eq-false_iff, ltb-eq-true_iff, ltb-eq-false_iff)
+
+pub started-most : (n : ℕ) → ¬ (n ≡ 0) → 4294967295 < n → started n ≡ 4294967295
+started-most n = grind (eqb-eq-true_iff, eqb-eq-false_iff, ltb-eq-true_iff, ltb-eq-false_iff)
+
+pub started-same : (n : ℕ) → ¬ (n ≡ 0) → n ≤ 4294967295 → started n ≡ n
+started-same n = grind (eqb-eq-true_iff, eqb-eq-false_iff, ltb-eq-true_iff, ltb-eq-false_iff)
+
+pub shifted-low : (left m whole : ℕ) → 0 < left → m < HALF
+    → shifted (left - 1) (m * 2) (whole - 1) ≡ shifted left m whole
+shifted-low zero m whole never _ = absurd omega
+shifted-low (suc left) m whole _ low = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+pub shifted-high : (left m whole : ℕ) → 0 < left → HALF ≤ m
+    → shifted (left - 1) m whole ≡ shifted left m whole
+shifted-high zero m whole never _ = absurd omega
+shifted-high (suc left) m whole _ high = grind (ltb-eq-true_iff, ltb-eq-false_iff)
+
+pub shifted-end : (left m whole : ℕ) → left ≤ 0 → shifted left m whole ≡ squared 16 m whole
+shifted-end zero m whole _ = refl
+shifted-end (suc left) m whole never = absurd omega
+
+pub squared-big : (left m out : ℕ) → 0 < left → 2 * HALF ≤ min (m * m) most / HALF
+    → squared (left - 1) (min (m * m) most / HALF / 2) (min (min (out * 2) most + 1) most)
+      ≡ squared left m out
+squared-big zero m out never _ = absurd omega
+squared-big (suc left) m out _ big = grind (leb-eq-true_iff, leb-eq-false_iff)
+
+pub squared-small : (left m out : ℕ) → 0 < left → min (m * m) most / HALF < 2 * HALF
+    → squared (left - 1) (min (m * m) most / HALF) (min (out * 2) most) ≡ squared left m out
+squared-small zero m out never _ = absurd omega
+squared-small (suc left) m out _ small = grind (leb-eq-true_iff, leb-eq-false_iff)
+
+pub squared-end : (left m out : ℕ) → left ≤ 0 → squared left m out ≡ out
+squared-end zero m out _ = refl
+squared-end (suc left) m out never = absurd omega

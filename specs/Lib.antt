@@ -1,6 +1,6 @@
 -- What the contracts of rattle_search speak of. Read this file to know what they promise.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Traits.Cmp use nat_cmp, text_cmp
 from Rattle.rattle_search.types use Cell, Hit, Want
 from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup
@@ -220,3 +220,33 @@ Chosen all_first k keeps slots terms query result =
     (candidates : List Hit)
     × Candidates keeps slots terms query candidates
     × Best all_first k candidates result
+
+-- ---- What a score is
+
+-- The numbers of the code are worked in 64 bits, or in 128, and stop at the most that fits.
+abbrev pub most : ℕ
+most = 2 ^ 64 - 1
+
+abbrev pub HALF : ℕ
+HALF = 2147483648
+
+-- Sixteen squarings of a number in 1..2, kept as `m / HALF`, give 16 bits after the point of its
+-- logarithm.
+abbrev pub squared : (steps m out : ℕ) → ℕ
+squared zero m out = out
+squared (suc steps) m out =
+    let next = min (m * m) most / HALF in
+    cond (leb (2 * HALF) next)
+      (squared steps (next / 2) (min (min (out * 2) most + 1) most))
+      (squared steps next (min (out * 2) most))
+
+-- Doubling a number until it is in HALF..2 * HALF gives the whole part of its logarithm.
+abbrev pub shifted : (steps m whole : ℕ) → ℕ
+shifted zero m whole = squared 16 m whole
+shifted (suc steps) m whole =
+    cond (ltb m HALF) (shifted steps (m * 2) (whole - 1)) (shifted steps m whole)
+
+-- The logarithm to base 2 of a number from 1 to 2^32 - 1, in 65536ths, rounded down at each
+-- squaring. 0 counts as 1, and more than 2^32 - 1 as that.
+abbrev pub logarithm : ℕ → ℕ
+logarithm n = shifted 31 (cond (eqb n 0) 1 (cond (ltb 4294967295 n) 4294967295 n)) 31

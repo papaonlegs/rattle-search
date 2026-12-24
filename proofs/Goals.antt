@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.rattle_search.crate.needs as needs
 from Rattle.rattle_search.crate.proofs.Order use ahead-end, ahead-more, ahead-stop, length-placed
 from Rattle.rattle_search.crate.proofs.Found use
@@ -11,10 +11,13 @@ from Rattle.rattle_search.crate.proofs.Found use
 from Rattle.rattle_search.crate.proofs.Inside use
     inside-inserted-to, inside-more, inside-removed-to, inside-same
 from Rattle.rattle_search.crate.proofs.Missed use search-chosen
+from Rattle.rattle_search.crate.proofs.Score use
+    shifted-end, shifted-high, shifted-low, squared-big, squared-end, squared-small, started-most, started-same,
+    started-zero
 from Rattle.rattle_search.crate.proofs.Search use search-facts
 from Rattle.rattle_search.specs use
-    Climbing, Inside, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked, marked_all,
-    placed, slot_of, top
+    Climbing, HALF, Inside, ahead, better, blank, blanks, found, gathered, hits, kept, kept_all, last_k, marked,
+    marked_all, most, placed, shifted, slot_of, squared, top
 from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden, string-String-read-Hidden
 from Rattle.rattle_search.types use Cell, Hit
 from native.List use drop, get_elem?, length, length-map, lengths, set, set_of_length-le, take
@@ -342,3 +345,65 @@ impl-Index-remove-invariant_of-self-2 known =
                     known.ranges.self-invariant.inside))
         ];
     }
+
+-- ---- log2
+
+pub log2-loop-left-init : needs.log2-loop-left-init-goal {𝓁}
+log2-loop-left-init known =
+    ap (λ m. shifted 31 m 31)
+      (elim known.if-n-eq0.branch [
+        | inl way ↦ way.m-is ∙ sym (started-zero known.args.n way.if-n-eq0.is)
+        | inr way ↦
+            way.m-is
+            ∙ elim way.if-n-gt4294967295.branch [
+                | inl more ↦
+                    more.m-is ∙ sym (started-most known.args.n way.if-n-eq0.is more.if-n-gt4294967295.is)
+                | inr less ↦
+                    less.m-is ∙ sym (started-same known.args.n way.if-n-eq0.is less.if-n-gt4294967295.is)
+              ]
+      ])
+
+pub log2-loop-left-preserved : needs.log2-loop-left-preserved-goal {𝓁}
+log2-loop-left-preserved known =
+    elim known.if-m-lt2147483648.branch [
+      | inl way ↦
+          let step =
+            shifted-low known.loop-left.left known.loop-left.m known.loop-left.whole known.loop-left-test.is
+              way.if-m-lt2147483648.is in
+          cc only (step, known.loop-left.invariant, known.left.is, way.m-is, way.m.is, way.whole-is,
+                   way.saturating_sub-whole.ensures.value)
+      | inr way ↦
+          let step =
+            shifted-high known.loop-left.left known.loop-left.m known.loop-left.whole known.loop-left-test.is
+              way.if-m-lt2147483648.is in
+          cc only (step, known.loop-left.invariant, known.left.is, way.m-is, way.whole-is)
+    ]
+
+pub log2-loop-left-2-init : needs.log2-loop-left-2-init-goal {𝓁}
+log2-loop-left-2-init known =
+    sym (shifted-end known.loop-left.left known.loop-left.m known.loop-left.whole known.loop-left-test.is)
+    ∙ known.loop-left.invariant
+
+pub log2-loop-left-2-preserved : needs.log2-loop-left-2-preserved-goal {𝓁}
+log2-loop-left-2-preserved known =
+    let squares : known.m.result ≡ min (known.loop-left-2.m * known.loop-left-2.m) most / HALF =
+      known.m.is ∙ ap (λ x. x / HALF) known.saturating_mul.ensures.value in
+    elim known.if-m.branch [
+      | inl way ↦
+          let step =
+            squared-big known.loop-left-2.left known.loop-left-2.m known.loop-left-2.out
+              known.loop-left-2-test.is (subst (λ x. 2 * HALF ≤ x) squares way.if-m.is) in
+          cc only (step, squares, known.loop-left-2.invariant, known.left.is, way.m-is, way.m-2.is, way.out-is,
+                   way.saturating_add-out.ensures.value, known.saturating_mul-out.ensures.value)
+      | inr way ↦
+          let step =
+            squared-small known.loop-left-2.left known.loop-left-2.m known.loop-left-2.out
+              known.loop-left-2-test.is (subst (λ x. x < 2 * HALF) squares way.if-m.is) in
+          cc only (step, squares, known.loop-left-2.invariant, known.left.is, way.m-is, way.out-is,
+                   known.saturating_mul-out.ensures.value)
+    ]
+
+pub log2-returns : needs.log2-returns-goal {𝓁}
+log2-returns known =
+    sym (squared-end known.loop-left-2.left known.loop-left-2.m known.loop-left-2.out known.loop-left-2-test.is)
+    ∙ known.loop-left-2.invariant
