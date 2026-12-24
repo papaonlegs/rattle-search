@@ -49,14 +49,16 @@ slice. A sum of scores saturates at `u64::MAX`.
 
 ## Theorems, as contracts on the public `search`
 
+As they came out (the README has them in full):
+
 1. Row 12: `length result <= k`; `Sorted result`; ids distinct; every hit is
-   in `slots`, passes the filter, and has a posting under a query term.
-2. Nothing missed: there is a list of candidates, with exactly the ids that are
-   in `slots`, pass the filter and have a posting under a query term, and the
-   result is its best `k`.
-3. `remove`: the id is no longer in `slots` (so by 1 in no later result) and
-   every other id stays. The full "as if never added" is tested against a
-   naive model; proving it needs the whole representation invariant.
+   indexed, passes the filter, and has a posting under a query term.
+2. Nothing missed: every indexed id that passes the filter and has a posting
+   under a query term has a hit in the result, or the result has `k` hits and
+   that hit is better than none of them.
+3. `remove`: the id is no longer indexed (so by 1 in no later result) and
+   every other id keeps its slot. The full "as if never added" is tested
+   against a naive model; proving it needs the whole representation invariant.
 
 ## How
 
