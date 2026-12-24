@@ -1,0 +1,27 @@
+//! Self-checking tests for rattle-search. Exits non-zero on any failure.
+#![targets("x86_64-linux")]
+
+use std::process::ExitCode;
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_search::{Everything, Field, Hit, Index, Term, Want};
+
+#[unconfined]
+#[partial]
+fn main() -> ExitCode {
+    let mut fields: Vec<Field> = Vec::new();
+    fields.push(Field { weight: 1, length: 1 });
+    let mut index = Index::new(fields);
+    let mut terms: Vec<Term> = Vec::new();
+    terms.push(Term { text: String::from("lemon"), field: 0 });
+    terms.push(Term { text: String::from("tree"), field: 0 });
+    let added = index.add(7, terms).is_ok();
+    let mut query: Vec<Want> = Vec::new();
+    query.push(Want { text: String::from("lemon"), required: true });
+    let hits: Vec<Hit> = index.search(query.as_slice(), 10, &Everything, true);
+    for hit in hits.iter() {
+        println!("hit {} {} {}", hit.id, hit.score, hit.all);
+    }
+    if added && hits.len() == 1 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

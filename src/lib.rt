@@ -1,0 +1,622 @@
+//! An inverted index in memory, with weighted fields and BM25 ranking in whole
+//! numbers.
+//!
+//! The caller splits text into terms. A document is a list of terms, each in
+//! one of the index's fields, under an id of the caller's. A query is a list
+//! of terms, each required or only helping.
+//!
+//! There are no floats: a score is a whole number of 65536ths, so an index
+//! gives the same order on every machine. The README says what is proved,
+//! what is tested, and where a number stops growing.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::collections::BTreeMap;
+
+/// One, as a score.
+pub const ONE: u64 = 65536;
+
+/// The most slots an index has. A slot is taken by each document, and by each
+/// removed one until its postings are swept out.
+pub const MAX_SLOTS: usize = 16_777_216;
+
+/// A term's weighted count in one document stops here.
+pub const MAX_COUNT: u32 = 255;
+
+const TOP: u64 = 0x8000_0000;
+
+/// What one use of a term in a field adds.
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Field {
+    /// To the term's count in the document.
+    pub weight: u32,
+    /// To the document's length.
+    pub length: u32,
+}
+
+/// One use of a term in a document.
+#[derive(Drop, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Term {
+    pub text: String,
+    /// The place of its field in the list that the index was made with.
+    pub field: u8,
+}
+
+/// One term of a query.
+#[derive(Drop, Clone, PartialEq, Eq, Debug)]
+pub struct Want {
+    pub text: String,
+    /// A document without it doesn't have "every term". A term that isn't
+    /// required still adds to the score.
+    pub required: bool,
+}
+
+/// One result.
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hit {
+    pub id: u64,
+    /// In 65536ths.
+    pub score: u64,
+    /// The document has every required term of the query.
+    pub all: bool,
+}
+
+/// Why a document was not added.
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// The id is in the index already.
+    Present,
+    /// Every slot is taken.
+    Full,
+    /// A term names a field that the index doesn't have.
+    NoField,
+}
+
+/// Which documents a search may return.
+pub trait Filter {
+    /// The answer for each id, as contracts see it.
+    ghost keeps: { Self → ℕ → Bool };
+
+    fn keep(&self, id: u64) -> bool
+        ensures { result ≡ keeps self.now id };
+}
+
+/// The filter that lets every document through.
+#[derive(Drop, Clone, Copy)]
+pub struct Everything;
+
+impl Filter for Everything {
+    ghost keeps = { λ _ _. true };
+
+    fn keep(&self, _id: u64) -> bool {
+        true
+    }
+}
+
+/// What one term of a query gave one document.
+#[derive(Drop, Clone, PartialEq, Eq, Debug)]
+pub struct Part {
+    pub text: String,
+    pub required: bool,
+    /// The term's weighted count in the document, 0 if it isn't there.
+    pub count: u32,
+    /// How many documents in the index have the term.
+    pub having: u64,
+    /// The weight of a term that rare, in 65536ths.
+    pub rarity: u64,
+    /// What it added to the score.
+    pub score: u64,
+}
+
+/// How one document's score for a query comes about.
+#[derive(Drop, Clone, PartialEq, Eq, Debug)]
+pub struct Explanation {
+    pub id: u64,
+    /// The document's weighted length.
+    pub length: u32,
+    /// The documents in the index, and their lengths together.
+    pub documents: u64,
+    pub total_length: u64,
+    /// The sum of the parts' scores, as `search` gives it.
+    pub score: u64,
+    /// The document has every required term.
+    pub all: bool,
+    /// One for each different term of the query, in the query's order.
+    pub parts: Vec<Part>,
+}
+
+#[derive(Drop, Clone, Copy)]
+struct Doc {
+    len: u32,
+    live: bool,
+}
+
+/// What a search has found for one slot.
+#[derive(Drop, Clone, Copy)]
+struct Cell {
+    score: u64,
+    /// How many required terms it has.
+    found: u32,
+    /// Some term of the query has a posting for it.
+    hit: bool,
+}
+
+#[derive(Drop)]
+pub struct Index {
+    fields: Vec<Field>,
+    /// In thousandths.
+    k1: u32,
+    b: u32,
+    /// The slot of each document in the index.
+    slots: BTreeMap<u64, u32>,
+    docs: Vec<Doc>,
+    /// For each term its postings: a slot and the term's weighted count there.
+    terms: BTreeMap<String, Vec<u32>>,
+    /// The lengths of all documents together.
+    total: u64,
+    /// Slots of removed documents whose postings are still in `terms`.
+    dead: Vec<u32>,
+    /// Slots that no posting names.
+    free: Vec<u32>,
+}
+
+fn pack(slot: u32, count: u32) -> u32 {
+    let count = if count > MAX_COUNT { MAX_COUNT } else { count };
+    ((slot & 0x00ff_ffff) << 8) | count
+}
+
+fn slot_of(posting: u32) -> usize {
+    (posting >> 8) as usize
+}
+
+fn count_of(posting: u32) -> u32 {
+    posting & 0xff
+}
+
+fn is_live(docs: &Vec<Doc>, posting: u32) -> bool {
+    match docs.get(slot_of(posting)) {
+        Some(doc) => doc.live,
+        None => false,
+    }
+}
+
+/// No earlier term of the query has the same text.
+fn is_first(query: &[Want], at: usize) -> bool {
+    let Some(want) = query.get(at) else {
+        return false;
+    };
+    for other in query.iter().take(at) {
+        if other.text.as_str() == want.text.as_str() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Some term of the query with this text is required.
+fn is_required(query: &[Want], text: &str) -> bool {
+    for want in query.iter() {
+        if want.required && want.text.as_str() == text {
+            return true;
+        }
+    }
+    false
+}
+
+/// `one` comes before `other` in a result.
+fn better(one: &Hit, other: &Hit, all_first: bool) -> bool {
+    if all_first && one.all != other.all {
+        return one.all;
+    }
+    if one.score != other.score {
+        return one.score > other.score;
+    }
+    one.id < other.id
+}
+
+/// Puts a hit in its place among the best `k`, which have the worst first.
+fn keep(best: &mut Vec<Hit>, hit: Hit, k: usize, all_first: bool) {
+    let mut at = 0;
+    while at < best.len() && !better(&best[at], &hit, all_first) {
+        at += 1;
+    }
+    if at == 0 && best.len() >= k {
+        return;
+    }
+    best.insert(at, hit);
+    if best.len() > k {
+        best.remove(0);
+    }
+}
+
+/// The best `k` of the candidates, best first.
+fn best_of(candidates: &[Hit], k: usize, all_first: bool) -> Vec<Hit> {
+    let mut best: Vec<Hit> = Vec::new();
+    for hit in candidates.iter() {
+        keep(&mut best, *hit, k, all_first);
+    }
+    best.reverse();
+    best
+}
+
+impl Index {
+    /// An empty index with these fields, k1 = 1.2 and b = 0.75.
+    pub fn new(fields: Vec<Field>) -> Index {
+        Index {
+            fields,
+            k1: 1200,
+            b: 750,
+            slots: BTreeMap::new(),
+            docs: Vec::new(),
+            terms: BTreeMap::new(),
+            total: 0,
+            dead: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+
+    /// Sets BM25's two numbers, in thousandths: 1200 and 750 are 1.2 and
+    /// 0.75. `b` above 1000 counts as 1000.
+    pub fn set_ranking(&mut self, k1: u32, b: u32) {
+        self.k1 = k1;
+        self.b = if b > 1000 { 1000 } else { b };
+    }
+
+    /// How many documents it holds.
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    pub fn contains(&self, id: u64) -> bool {
+        self.slots.contains_key(&id)
+    }
+
+    /// How many different terms it has postings for.
+    pub fn terms(&self) -> usize {
+        self.terms.len()
+    }
+
+    /// Every term names one of the index's fields.
+    fn fits(&self, terms: &Vec<Term>) -> bool {
+        for term in terms.iter() {
+            if (term.field as usize) >= self.fields.len() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A slot for a new document, if there is one.
+    fn take_slot(&mut self) -> Option<u32> {
+        match self.free.pop() {
+            Some(slot) => Some(slot),
+            None => {
+                let next = self.docs.len();
+                if next >= MAX_SLOTS {
+                    return None;
+                }
+                self.docs.push(Doc { len: 0, live: false });
+                Some(next as u32)
+            }
+        }
+    }
+
+    /// Adds one posting, unless the count is 0.
+    fn post(&mut self, text: String, slot: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let posting = pack(slot, count);
+        match self.terms.get_mut(text.as_str()) {
+            Some(list) => {
+                list.push(posting);
+            }
+            None => {
+                let mut list: Vec<u32> = Vec::new();
+                list.push(posting);
+                self.terms.insert(text, list);
+            }
+        }
+    }
+
+    /// Adds a document. An id that is there already is refused, as is a term
+    /// in a field that the index doesn't have, and the index stays as it was.
+    pub fn add(&mut self, id: u64, terms: Vec<Term>) -> Result<(), Refused> {
+        if self.slots.contains_key(&id) {
+            return Err(Refused::Present);
+        }
+        if !self.fits(&terms) {
+            return Err(Refused::NoField);
+        }
+        let Some(slot) = self.take_slot() else {
+            return Err(Refused::Full);
+        };
+        let mut terms = terms;
+        terms.sort();
+        let mut length: u32 = 0;
+        let mut text = String::new();
+        let mut count: u32 = 0;
+        for term in terms {
+            let Term { text: next, field } = term;
+            let (weight, long) = match self.fields.get(field as usize) {
+                Some(field) => (field.weight, field.length),
+                None => (0, 0),
+            };
+            length = length.saturating_add(long);
+            if next.as_str() == text.as_str() {
+                count = count.saturating_add(weight);
+            } else {
+                let done = core::mem::replace(&mut text, next);
+                self.post(done, slot, count);
+                count = weight;
+            }
+        }
+        self.post(text, slot, count);
+        match self.docs.get_mut(slot as usize) {
+            Some(doc) => {
+                *doc = Doc { len: length, live: true };
+            }
+            None => {}
+        }
+        self.total = self.total.saturating_add(length as u64);
+        self.slots.insert(id, slot);
+        Ok(())
+    }
+
+    /// Takes a document out. Counts, lengths and rarity are from then on as
+    /// if it had never been added. `false` if the id wasn't there.
+    pub fn remove(&mut self, id: u64) -> bool {
+        let Some(slot) = self.slots.remove(&id) else {
+            return false;
+        };
+        let mut length: u32 = 0;
+        match self.docs.get_mut(slot as usize) {
+            Some(doc) => {
+                length = doc.len;
+                *doc = Doc { len: 0, live: false };
+            }
+            None => {}
+        }
+        self.total = self.total.saturating_sub(length as u64);
+        self.dead.push(slot);
+        if self.dead.len().saturating_mul(4) >= self.docs.len() {
+            self.sweep();
+        }
+        true
+    }
+
+    /// Puts a document in place of the one with its id, or adds it if there
+    /// is none. A term in a field that the index doesn't have is refused, and
+    /// the index stays as it was.
+    pub fn replace(&mut self, id: u64, terms: Vec<Term>) -> Result<(), Refused> {
+        if !self.fits(&terms) {
+            return Err(Refused::NoField);
+        }
+        let had = self.remove(id);
+        if had && self.free.is_empty() && self.docs.len() >= MAX_SLOTS {
+            self.sweep();
+        }
+        self.add(id, terms)
+    }
+
+    /// Drops the postings of removed documents now, and frees their slots.
+    /// `remove` does this by itself when a quarter of the slots are dead.
+    pub fn sweep(&mut self) {
+        let docs = &self.docs;
+        self.terms.retain(|_text, list| {
+            list.retain(|posting| is_live(docs, *posting));
+            !list.is_empty()
+        });
+        let dead = core::mem::replace(&mut self.dead, Vec::new());
+        for slot in dead {
+            self.free.push(slot);
+        }
+    }
+
+    /// How many documents in the index have a posting in this list.
+    fn having(&self, list: &[u32]) -> u64 {
+        let mut count: u64 = 0;
+        for posting in list.iter() {
+            if is_live(&self.docs, *posting) {
+                count = count.saturating_add(1);
+            }
+        }
+        count
+    }
+
+    /// What `count` uses of a term are worth in a document of length `len`,
+    /// times `weight`:
+    /// `weight * count * (k1 + 1) / (count + k1 * (1 - b + b * len / mean))`.
+    /// With thousandths for `k1` and `b`, and `mean = total / documents`, that is
+    /// `weight * count * (k1 + 1000) * 1000 * total` over
+    /// `count * 10^6 * total + k1 * ((1000 - b) * total + b * len * documents)`.
+    fn share(&self, weight: u64, count: u32, len: u32) -> u64 {
+        let total: u128 = if self.total == 0 { 1 } else { self.total as u128 };
+        let documents = self.slots.len() as u128;
+        let k1 = self.k1 as u128;
+        let b = self.b as u128;
+        let count = count as u128;
+        let above = (weight as u128)
+            .saturating_mul(count)
+            .saturating_mul(k1.saturating_add(1000))
+            .saturating_mul(1000)
+            .saturating_mul(total);
+        let flat = 1000u128.saturating_sub(b).saturating_mul(total);
+        let long = b.saturating_mul(len as u128).saturating_mul(documents);
+        let below = count
+            .saturating_mul(1_000_000)
+            .saturating_mul(total)
+            .saturating_add(k1.saturating_mul(flat.saturating_add(long)));
+        if below == 0 {
+            return 0;
+        }
+        let whole = above / below;
+        if whole > u64::MAX as u128 { u64::MAX } else { whole as u64 }
+    }
+
+    /// Adds one term's postings to what the search has found.
+    fn mark(&self, cells: &mut Vec<Cell>, list: &[u32], weight: u64, required: bool) {
+        for posting in list.iter() {
+            let slot = slot_of(*posting);
+            let part = match self.docs.get(slot) {
+                Some(doc) => {
+                    if doc.live { self.share(weight, count_of(*posting), doc.len) } else { 0 }
+                }
+                None => 0,
+            };
+            if slot < cells.len() {
+                let old = cells[slot];
+                let found = if required { old.found.saturating_add(1) } else { old.found };
+                cells[slot] = Cell { score: old.score.saturating_add(part), found, hit: true };
+            }
+        }
+    }
+
+    /// What every term of the query finds, by slot, and how many different
+    /// required terms the query has.
+    fn tally(&self, query: &[Want]) -> (Vec<Cell>, u32) {
+        let mut cells: Vec<Cell> = vec![Cell { score: 0, found: 0, hit: false }; self.docs.len()];
+        let mut needed: u32 = 0;
+        for (at, want) in query.iter().enumerate() {
+            if is_first(query, at) {
+                let required = is_required(query, want.text.as_str());
+                if required {
+                    needed = needed.saturating_add(1);
+                }
+                match self.terms.get(want.text.as_str()) {
+                    Some(list) => {
+                        let weight = rarity(self.slots.len() as u64, self.having(list.as_slice()));
+                        self.mark(&mut cells, list.as_slice(), weight, required);
+                    }
+                    None => {}
+                }
+            }
+        }
+        (cells, needed)
+    }
+
+    /// One hit for each document that a term of the query found and the
+    /// filter lets through, in the order of their ids.
+    fn candidates<F: Filter>(&self, cells: &Vec<Cell>, needed: u32, filter: &F) -> Vec<Hit> {
+        let mut out: Vec<Hit> = Vec::new();
+        for (id, slot) in self.slots.iter() {
+            match cells.get(*slot as usize) {
+                Some(cell) => {
+                    if cell.hit && filter.keep(*id) {
+                        out.push(Hit { id: *id, score: cell.score, all: cell.found >= needed });
+                    }
+                }
+                None => {}
+            }
+        }
+        out
+    }
+
+    /// The best `k` documents for the query that the filter lets through,
+    /// best first. With `all_first`, a document with every required term
+    /// comes before one without. Then the higher score comes first, and on
+    /// equal scores the lower id.
+    pub fn search<F: Filter>(&self, query: &[Want], k: usize, filter: &F, all_first: bool) -> Vec<Hit> {
+        let (cells, needed) = self.tally(query);
+        let candidates = self.candidates(&cells, needed, filter);
+        best_of(candidates.as_slice(), k, all_first)
+    }
+
+    /// The term's weighted count in the document at `slot`, 0 if it has none.
+    fn count_at(list: &[u32], slot: usize) -> u32 {
+        for posting in list.iter() {
+            if slot_of(*posting) == slot {
+                return count_of(*posting);
+            }
+        }
+        0
+    }
+
+    /// How the document's score for the query comes about. `None` if the id
+    /// isn't in the index.
+    pub fn explain(&self, query: &[Want], id: u64) -> Option<Explanation> {
+        let slot = *self.slots.get(&id)? as usize;
+        let length = match self.docs.get(slot) {
+            Some(doc) => doc.len,
+            None => 0,
+        };
+        let mut parts: Vec<Part> = Vec::new();
+        let mut score: u64 = 0;
+        let mut all = true;
+        for (at, want) in query.iter().enumerate() {
+            if is_first(query, at) {
+                let required = is_required(query, want.text.as_str());
+                let mut part = Part { text: want.text.clone(), required, count: 0, having: 0, rarity: 0, score: 0 };
+                match self.terms.get(want.text.as_str()) {
+                    Some(list) => {
+                        part.having = self.having(list.as_slice());
+                        part.rarity = rarity(self.slots.len() as u64, part.having);
+                        part.count = Index::count_at(list.as_slice(), slot);
+                        if part.count > 0 {
+                            part.score = self.share(part.rarity, part.count, length);
+                        }
+                    }
+                    None => {}
+                }
+                if required && part.count == 0 {
+                    all = false;
+                }
+                score = score.saturating_add(part.score);
+                parts.push(part);
+            }
+        }
+        Some(Explanation {
+            id,
+            length,
+            documents: self.slots.len() as u64,
+            total_length: self.total,
+            score,
+            all,
+            parts,
+        })
+    }
+}
+
+/// How much a term that `having` of `documents` documents have should count:
+/// `log2(1 + (documents - having + 0.5) / (having + 0.5))`, in 65536ths.
+pub fn rarity(documents: u64, having: u64) -> u64 {
+    let above = documents.saturating_mul(2).saturating_add(2);
+    let below = having.saturating_mul(2).saturating_add(1);
+    log2(above).saturating_sub(log2(below))
+}
+
+/// The base-2 logarithm of `n`, in 65536ths, rounded down. 0 counts as 1, and
+/// anything past 32 bits as the largest number of 32 bits.
+pub fn log2(n: u64) -> u64 {
+    let mut m = if n == 0 {
+        1
+    } else if n > 0xffff_ffff {
+        0xffff_ffff
+    } else {
+        n
+    };
+    // Shift the highest bit up to bit 31. The answer's whole part is 31 less the shifts.
+    let mut whole: u64 = 31;
+    for _ in 0..31 {
+        if m < TOP {
+            m = m * 2;
+            whole = whole.saturating_sub(1);
+        }
+    }
+    // Squaring a number in 1..2 doubles its logarithm, whose whole part is the next bit.
+    let mut out = whole;
+    for _ in 0..16 {
+        m = m.saturating_mul(m) / TOP;
+        out = out.saturating_mul(2);
+        if m >= 2 * TOP {
+            m = m / 2;
+            out = out.saturating_add(1);
+        }
+    }
+    out
+}
