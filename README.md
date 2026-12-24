@@ -314,8 +314,9 @@ a Google Cloud `n4-standard-8` machine (8 vCPUs, 32 GB), `cases --bench N`:
 | 4 MiB | 5,257 | 781 k | 0.20 s | 0.10 / 0.22 / 0.36 ms | 9.2 MiB | 2.3 ms |
 | 8 MiB | 10,490 | 1.56 M | 0.40 s | 0.20 / 0.43 / 0.69 ms | 12.2 MiB | 3.5 ms |
 
-A second run of the 8 MiB gave 0.20 / 0.44 / 0.70 ms. An earlier version, on a
-shared 4-vCPU machine, took about twice as long for each of these.
+A second run of the 8 MiB gave 0.20 / 0.44 / 0.70 ms. On a shared 4-vCPU
+DigitalOcean droplet, measured before the last changes to the code, each of
+these took about twice as long.
 
 "Build" is from the text to the index, with splitting the text into terms. The
 index is what the process grew by while building it. A posting is four bytes:
