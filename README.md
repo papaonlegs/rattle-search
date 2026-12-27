@@ -274,9 +274,9 @@ code no longer matches, before any test runs.
 - Scores against exact fractions from a separate script (`tests/expected.py`),
   against a slow model with its own arithmetic, exactly, and against the
   textbook formula in floats, to within what 65536ths allow.
-- 25,000 made-up `add`, `remove`, `replace`, `sweep` and `set_ranking` calls in
-  five runs from fixed seeds, with `search` and `explain` compared with the
-  model after each.
+- About 25,000 made-up `add`, `remove`, `replace`, `sweep` and `set_ranking` calls in
+  five runs from fixed seeds. Each call's answer and the sizes are compared with
+  the model's, and after every third call so are `search` and `explain`.
 - Ties, filters, required and helping terms, a term twice in a query, `k` of 0
   and of more than there is, empty documents and queries, fields that are not
   there, counts past 255, and with `--full` an index at its 16,777,216
