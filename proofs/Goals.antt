@@ -507,22 +507,22 @@ impl-Index-add-returns-clause-added known =
         known.args.self.new.slots known.insert.ensures.value.1.0.0.ascends
         (same ∙ known.insert.ensures.value.1.1)
 
+-- The new slot has an entry, so `add` doesn't refuse after it wrote postings.
+pub impl-Index-add-returns-in-None-clause-refused : needs.impl-Index-add-returns-in-None-clause-refused-goal {𝓁}
+impl-Index-add-returns-in-None-clause-refused known =
+    let fits : known.in-Some.field-0 < length known.borrow-post-2.new.docs =
+      grind (known.loop-term.invariant, known.post-2.ensures.value) in
+    let never : ⊥ =
+      grind (known.get_mut.ensures.value, known.in-None-get_mut.is, known.deref_mut-2.ensures.before, fits) in
+    λ _ _. absurd never
+
 -- ---- Every document's slot is one of the slots
 
 pub impl-Index-take_slot-invariant_of-self-2 : needs.impl-Index-take_slot-invariant_of-self-2-goal {𝓁}
 impl-Index-take_slot-invariant_of-self-2 known = record {
   inside =
-    elim known.match-pop.branch [
-      | inl way ↦
-          inside-same known.args.self.old.slots known.args.self.old.slots
-            (length known.args.self.old.docs) (length known.match-pop.self-docs) refl
-            (ap length way.self-docs-is) known.ranges.self-invariant.inside
-      | inr way ↦
-          inside-more known.args.self.old.slots (length known.args.self.old.docs)
-            (length known.match-pop.self-docs)
-            (omega (lengths, ap length way.self-docs-is, ap length way.push.ensures.value))
-            known.ranges.self-invariant.inside
-    ];
+    inside-more known.args.self.old.slots (length known.args.self.old.docs) (length known.borrow-push.new)
+      (omega (lengths, ap length known.push.ensures.value)) known.ranges.self-invariant.inside;
 }
 
 pub impl-Index-remove-invariant_of-self : needs.impl-Index-remove-invariant_of-self-goal {𝓁}

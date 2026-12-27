@@ -14,6 +14,8 @@
 
 use std::collections::BTreeMap;
 
+ghost { from Rattle.rattle_search.types use Refused };
+
 /// One, as a score.
 pub const ONE: u64 = 65536;
 
@@ -329,22 +331,29 @@ impl Index {
     }
 
     /// A slot for a new document, if there is one.
-    fn take_slot(&mut self) -> Option<u32> {
-        match self.free.pop() {
-            Some(slot) => Some(slot),
-            None => {
-                let next = self.docs.len();
-                if next >= MAX_SLOTS {
-                    return None;
-                }
-                self.docs.push(Doc { len: 0, live: false });
-                Some(next as u32)
+    fn take_slot(&mut self) -> Option<u32>
+        ensures none { result ≡ None → self.new ≡ self.old }
+        ensures entry { (slot : ℕ) → result ≡ Some slot → slot < length self.new.docs }
+    {
+        if let Some(&slot) = self.free.last() {
+            // It always is: a free slot was a document's.
+            if (slot as usize) < self.docs.len() {
+                self.free.pop();
+                return Some(slot);
             }
         }
+        let next = self.docs.len();
+        if next >= MAX_SLOTS {
+            return None;
+        }
+        self.docs.push(Doc { len: 0, live: false });
+        Some(next as u32)
     }
 
     /// Adds one posting, unless the count is 0.
-    fn post(&mut self, text: String, slot: u32, count: u32) {
+    fn post(&mut self, text: String, slot: u32, count: u32)
+        ensures { self.new.docs ≡ self.old.docs }
+    {
         if count == 0 {
             return;
         }
@@ -365,6 +374,7 @@ impl Index {
     /// in a field that the index doesn't have, and the index stays as it was.
     pub fn add(&mut self, id: u64, terms: Vec<Term>) -> Result<(), Refused>
         ensures added { result ≡ Ok tt → specs.indexed id self.new.slots ≡ true }
+        ensures refused { (why : Refused) → result ≡ Err why → self.new ≡ self.old }
     {
         if self.slots.contains_key(&id) {
             return Err(Refused::Present);

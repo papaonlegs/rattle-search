@@ -135,8 +135,9 @@ A few tests in the code are never true, and are there so that no proof has to
 rule them out: a posting whose slot is past the table of documents scores 0 and
 marks nothing, an entry of the table whose slot is past the tally gives no hit
 (the invariant below rules this one out), `remove` of a document whose slot has
-no entry changes no length, and `add` whose new slot has no entry gives
-`Refused::Full` after its postings went in.
+no entry changes no length, a free slot past the table of documents isn't given
+out, and `add` whose new slot has no entry gives `Refused::Full` (the proof of
+`add` rules this one out).
 
 The library builds for x86-64 Linux only, as its `targets` line says.
 
@@ -238,7 +239,8 @@ What `best` does not say:
   slot is one of the slots. `best` needs it.
 
 - `contains(id)` is the look-up of `id` in that table (`specs.indexed`).
-- `add`: if it returns `Ok`, the id is indexed.
+- `add`: if it returns `Ok`, the id is indexed. If it refuses, the whole index is
+  as it was, not only this table.
 - `remove(id)`: it returns whether the id was indexed, afterwards the id is not
   indexed, and every other id has the slot it had. With `found`, a removed
   document is in no later result.
@@ -283,15 +285,16 @@ code no longer matches, before any test runs.
   documents.
 
 `sh tests/plant.sh` puts 23 bugs into `src/lib.rt` one at a time and checks
-that each is noticed. All 23 are. Thirteen stop the build, because a contract no
-longer holds: the worst `k` kept in place of the best, a hit too few, the filter
-ignored, ties the other way round, `all_first` ignored, `>` for `>=` in "has
-every required term", a term that is twice in the query counted twice, a
+that each is noticed. All 23 are. Thirteen stop the build, because a contract
+no longer holds: the worst `k` kept in place of the best, a hit too few, the
+filter ignored, ties the other way round, `all_first` ignored, `>` for `>=` in
+"has every required term", a term that is twice in the query counted twice, a
 helping term taken as required, and five in the arithmetic of a score. The
 tests catch the other ten, which are in `add`, `remove`, `replace`, `sweep`,
-`set_ranking` and `explain`, where nothing is proved but the table of
-documents. A bug that stops the build never reaches the tests; before the
-contracts were written, the tests alone caught the 22 that there were then.
+`set_ranking` and `explain`, where nothing is proved but the table of documents
+and that a refused `add` changes nothing. A bug that stops the build never
+reaches the tests; before the contracts were written, the tests alone caught
+the 22 that there were then.
 
 The program also reads documents, queries and expected ids from files, for a
 comparison with another engine: see `tests/README.md`.
