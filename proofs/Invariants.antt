@@ -5,7 +5,8 @@ from native.List use drop, length
 from std.List use [], ◌++◌
 from Rattle.rattle_search.crate.given {𝓁} use
     keep-given, best_of-given, impl-Index-mark-given, impl-Index-tally-given,
-    impl-Index-candidates-given, log2-given, is_named-given, is_required-given, impl-Index-having-given
+    impl-Index-candidates-given, impl-Index-add-given, log2-given, is_named-given, is_required-given,
+    impl-Index-having-given
 from Rattle.rattle_search.specs use
     ahead, blanks, empties, gathered, having, hits, kept_all, logarithm, marked, marked_all, marked_cells, named,
     needed, needed_from, required, share, shifted, squared, tallied, tallied_from
@@ -68,6 +69,12 @@ impl-Index-candidates generics = record {
       (now.id-iterator.len ≡ length now.id-iterator.left)
       × (now.out ++ gathered (generics.F-Filter.keeps now.filter.now) now.needed now.cells.now now.id-iterator.left
         ≡ gathered (generics.F-Filter.keeps now.filter.now) now.needed now.cells.now now.self.now.slots);
+}
+
+-- The new document's slot stays one of the slots.
+abbrev pub impl-Index-add : impl-Index-add-given
+impl-Index-add = record {
+  loop-term = λ now. now.slot < length now.self.old.docs;
 }
 
 -- What is left of the work gives the logarithm.
